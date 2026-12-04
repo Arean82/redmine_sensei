@@ -27,6 +27,14 @@ install` only matters if the host Gemfile resolves plugin Gemfiles.
 | Max pending proposals per issue | 3 | Analysis is skipped above this |
 | Retention | 90 | Days kept by `redmine_sensei:prune` |
 
+The **Model** field suggests the provider's models: press **Detect models** after
+saving the endpoint and key. The list comes from `GET {endpoint}/models`, is
+cached for an hour, and is only a suggestion — any model name can be typed.
+
+```sh
+bundle exec rake redmine_sensei:models RAILS_ENV=production
+```
+
 Then create at least one rule (**Administration → Sensei rules**), enable the
 **Sensei** module on a project, and grant the permissions to roles.
 
@@ -76,6 +84,7 @@ Log lines are prefixed with `redmine_sensei:`.
 | 401/403 from the provider | Wrong key, wrong endpoint path, or model not enabled for the account. |
 | Runs show `skipped` | Pending limit reached, or the model proposed nothing that survived `Policy`. The reason is in the run's error message. |
 | Proposals exist but nobody sees them | Role lacks `view_sensei_proposals`, or the module is off. |
+| Detect models fails | The provider has no `/models` endpoint (Azure, some compat layers). Type the model name; the chat call is unaffected. |
 | Approve says the issue changed | The proposal is stale; reject it and let a new one be generated. |
 | Nothing happens on issue create | The issue was created by a process that skips callbacks, or the queue has no worker. |
 

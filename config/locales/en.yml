@@ -61,6 +61,12 @@ en:
   warning_sensei_disabled: "Sensei is disabled. Nothing is analyzed until it is enabled in the plugin settings."
   warning_sensei_not_configured: "Sensei has no endpoint, API key or model configured, so no analysis can run."
 
+  button_sensei_detect_models: "Detect models"
+  label_sensei_models_cached: "%{count} models reported by the provider, fetched %{time}. Press Detect models after changing the endpoint or key."
+  label_sensei_models_empty: "No model list cached yet. Save the settings, then press Detect models — or type the model name directly; providers without a model-list endpoint still work."
+  notice_sensei_models_found: "The provider reported %{count} models."
+  error_sensei_models: "Could not fetch the model list: %{message}"
+
   button_sensei_approve: "Approve and apply"
   button_sensei_reject: "Reject"
   button_sensei_revert: "Revert"

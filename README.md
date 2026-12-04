@@ -79,6 +79,8 @@ Every step is recorded in `sensei_runs` (the model call) and
 - **REST API** for scripts and other systems.
 - **Retention**: `redmine_sensei:prune` bounds diagnostics; applied proposals are
   kept forever.
+- **Model detection.** The settings page can read the provider's `/models`
+  endpoint, so model names are not baked into the plugin.
 - **No gem dependencies.** Nothing is added to the host bundle.
 
 ## Requirements
@@ -158,7 +160,7 @@ to clean up.
 | Enable Sensei | off | Master switch |
 | API endpoint | — | Base URL such as `https://api.example.com/v1`, or the full `/chat/completions` URL |
 | API key | — | Sent as `Authorization: Bearer …`; `REDMINE_SENSEI_API_KEY` wins when set |
-| Model | — | Model name the provider expects |
+| Model | — | Provider's model id. Press **Detect models** to fill the suggestions from the provider; typing a name always works |
 | Temperature | 0.2 | Clamped to 0.0–2.0; invalid values fall back |
 | Request timeout | 60 s | Per call |
 | Max pending proposals per issue | 3 | Further analysis is skipped above this |
@@ -170,6 +172,67 @@ database, where they end up in dumps and backups.
 ```sh
 REDMINE_SENSEI_API_KEY=sk-... # set for the web and worker processes
 ```
+
+## Providers
+
+Sensei speaks one protocol: `POST {endpoint}/chat/completions` with
+`Authorization: Bearer`. The model name is never hardcoded, and the settings page
+can ask the provider which models it offers.
+
+| Provider | Endpoint | Auth | Model list |
+| --- | --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | Bearer | Yes |
+| OpenRouter | `https://openrouter.ai/api/v1` | Bearer | Yes |
+| Groq | `https://api.groq.com/openai/v1` | Bearer | Yes |
+| Together | `https://api.together.xyz/v1` | Bearer | Yes |
+| Fireworks | `https://api.fireworks.ai/inference/v1` | Bearer | Yes |
+| DeepSeek | `https://api.deepseek.com/v1` | Bearer | Yes |
+| Mistral | `https://api.mistral.ai/v1` | Bearer | Yes |
+| xAI (Grok) | `https://api.x.ai/v1` | Bearer | Yes |
+| Ollama | `http://localhost:11434/v1` | any non-empty string | Yes |
+| vLLM / LM Studio / llama.cpp | `http://host:8000/v1` | any non-empty string | Yes |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | Bearer | Often; type the name if detection fails |
+| Claude | `https://api.anthropic.com/v1` | Bearer | Often; type the name if detection fails |
+| Azure OpenAI | `https://<res>.openai.azure.com/openai/deployments/<dep>?api-version=…` | Bearer (Entra token) | No — deployment names, type it |
+| AWS Bedrock | — | — | Not compatible; front it with LiteLLM |
+
+Two caveats worth knowing before choosing:
+
+- **Claude's compatibility layer is labelled by Anthropic as intended for testing
+  and comparison, not as a long-term production interface.** It works here; for
+  production Claude, put LiteLLM in front of the native API.
+- **Azure rejects the `api-key` header.** Sensei sends `Authorization: Bearer`,
+  so Azure needs an Entra ID token. The deployment URL shape is fine because the
+  query string (`api-version`) is preserved.
+
+### Model detection
+
+The model field is a normal text input with a suggestion list, so any provider
+works even when it cannot be queried:
+
+1. Save the endpoint, key and model settings.
+2. Press **Detect models** next to the field. Sensei calls
+   `GET {endpoint}/models` server-side (the key never reaches the browser), caches
+   the result for one hour and lists it in the field's autocomplete.
+3. If the provider has no `/models` endpoint, the page shows the provider's own
+   error and the field still accepts a typed name.
+
+From the console:
+
+```sh
+bundle exec rake redmine_sensei:models RAILS_ENV=production
+```
+
+Scripts can use the same data over the API:
+
+```sh
+curl -s -H "X-Redmine-API-Key: $REDMINE_KEY" \
+  https://redmine.example.com/sensei_models.json
+# {"models":["...","..."]}
+```
+
+The list is a convenience, never a constraint: nothing validates the model name
+against it, so a new model works the moment the provider serves it.
 
 ## Rules
 
@@ -226,6 +289,7 @@ POST /sensei_proposals/:id/approve.json
 POST /sensei_proposals/:id/reject.json
 POST /sensei_proposals/:id/revert.json
 POST /projects/:project_id/sensei/analyze/:issue_id.json
+GET  /sensei_models.json            # administrator: list the provider's models
 ```
 
 Redmine's REST API must be enabled; authenticate with `X-Redmine-API-Key` or the
@@ -268,6 +332,7 @@ Components, sequence, data model and failure modes:
 | `lib/redmine_sensei/analyzer.rb` | Prompt building, provider call, proposal storage |
 | `lib/redmine_sensei/applier.rb` | The only writer: apply and revert |
 | `lib/redmine_sensei/llm_client.rb` | OpenAI-compatible client with one retry on 429/5xx |
+| `lib/redmine_sensei/model_catalog.rb` | Reads the provider's model list for the settings page |
 | `lib/redmine_sensei/json_reader.rb` | Extracts the JSON object from a reply |
 | `lib/redmine_sensei/dispatcher.rb` | Decides whether a save is worth a model call |
 | `lib/redmine_sensei/pruner.rb` | Retention |

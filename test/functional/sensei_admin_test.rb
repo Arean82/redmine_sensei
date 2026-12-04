@@ -6,7 +6,13 @@ class SenseiAdminTest < ActionController::TestCase
   tests SettingsController
 
   def setup
+    @previous_cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
     @request.session[:user_id] = 1
+  end
+
+  def teardown
+    Rails.cache = @previous_cache
   end
 
   def test_plugin_settings_page_renders
@@ -14,6 +20,22 @@ class SenseiAdminTest < ActionController::TestCase
     assert_response :success
     assert_includes @response.body, 'settings[endpoint]'
     assert_includes @response.body, 'settings[max_pending_proposals]'
+    assert_includes @response.body, I18n.t(:label_sensei_models_empty)
+  end
+
+  def test_model_field_offers_the_cached_list
+    settings = RedmineSensei.settings
+    key = RedmineSensei::ModelCatalog.cache_key(settings)
+    Rails.cache.write(key, %w[model-a model-b])
+    Rails.cache.write("#{key}/at", Time.current)
+
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_includes @response.body, 'sensei-model-options'
+    assert_includes @response.body, 'model-a'
+    assert_includes @response.body, 'model-b'
+    assert_includes @response.body, I18n.t(:button_sensei_detect_models)
   end
 end
 

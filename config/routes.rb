@@ -16,3 +16,5 @@ post 'projects/:project_id/sensei/analyze/:issue_id', :to => 'sensei_analysis#cr
 
 resources :sensei_rules
 resources :sensei_runs, :only => [:index]
+
+get 'sensei_models', :to => 'sensei_models#index', :as => 'sensei_models'

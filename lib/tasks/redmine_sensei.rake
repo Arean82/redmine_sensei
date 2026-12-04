@@ -8,6 +8,14 @@ namespace :redmine_sensei do
          "#{result.audit_entries} audit entries"
   end
 
+  desc 'List the models the configured provider reports'
+  task :models => :environment do
+    result = RedmineSensei::ModelCatalog.refresh
+    abort "redmine_sensei: #{result.error}" unless result.ok?
+
+    puts result.models
+  end
+
   desc 'Print Sensei proposal and run counts'
   task :stats => :environment do
     puts "rules:      #{SenseiRule.count}"

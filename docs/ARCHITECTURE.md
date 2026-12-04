@@ -16,6 +16,7 @@ happens when a step fails.
 | `RedmineSensei::JsonReader` | Extracts the JSON object from a model reply. |
 | `RedmineSensei::Applier` | The only code that writes to an issue. |
 | `RedmineSensei::Pruner` | Deletes expired diagnostics. |
+| `RedmineSensei::ModelCatalog` | Reads the provider's `/models` list for the settings page. |
 | `SenseiRule`, `SenseiProposal`, `SenseiRun`, `SenseiAuditEntry` | Persistence. |
 
 ## Request flow

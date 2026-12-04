@@ -20,10 +20,27 @@
     <em class="info"><%= l(:label_sensei_api_key_info) %></em>
   </p>
 
+  <% detected_models = RedmineSensei::ModelCatalog.cached(settings) %>
+  <% detected_at = RedmineSensei::ModelCatalog.cached_at(settings) %>
   <p>
     <label for="settings_model"><%= l(:label_sensei_model) %></label>
-    <%= text_field_tag 'settings[model]', settings['model'], :size => 40 %>
-    <em class="info"><%= l(:label_sensei_model_info) %></em>
+    <%= text_field_tag 'settings[model]', settings['model'], :size => 40,
+                       :list => 'sensei-model-options' %>
+    <%= link_to l(:button_sensei_detect_models), sensei_models_path, :class => 'icon icon-reload' %>
+    <% if detected_models.any? %>
+      <datalist id="sensei-model-options">
+        <% detected_models.each do |model_name| %>
+          <option value="<%= h(model_name) %>"></option>
+        <% end %>
+      </datalist>
+      <em class="info">
+        <%= l(:label_sensei_models_cached,
+              :count => detected_models.size,
+              :time => detected_at ? format_time(detected_at) : '-') %>
+      </em>
+    <% else %>
+      <em class="info"><%= l(:label_sensei_models_empty) %></em>
+    <% end %>
   </p>
 
   <p>

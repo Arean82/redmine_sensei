@@ -107,6 +107,20 @@ proposal can be reverted, and only while the issue still matches what Sensei
 wrote — otherwise `409` and the proposal is left as it is. `200` with the
 reverted proposal on success.
 
+## List the provider's models
+
+```
+GET /sensei_models.json
+```
+
+Administrator only. Asks the configured provider for its model list and returns
+it; the result is cached for an hour. `422` when no endpoint is configured, `502`
+when the provider fails or does not implement `/models`.
+
+```json
+{ "models": ["model-a", "model-b"] }
+```
+
 ## Trigger an analysis
 
 ```
