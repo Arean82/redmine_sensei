@@ -1,0 +1,16 @@
+<table class="list sensei-changes">
+  <thead>
+    <tr>
+      <th><%= l(:field) %></th>
+      <th><%= l(:label_sensei_proposed_value) %></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% proposal.changes.each do |field, value| %>
+      <tr>
+        <td><%= l("sensei.field.#{field}") %></td>
+        <td><%= simple_format(h(sensei_value(proposal.issue, field, value, truncate_text: truncate_text))) %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>

@@ -1,0 +1,51 @@
+<%# Defaults merged into the stored values: a fresh install shows the defaults
+    it will actually use, not empty fields. %>
+<% settings = RedmineSensei.settings %>
+<div class="box tabular">
+  <p>
+    <label for="settings_enabled"><%= l(:label_sensei_enabled) %></label>
+    <%= check_box_tag 'settings[enabled]', '1', settings['enabled'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_enabled_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_endpoint"><%= l(:label_sensei_endpoint) %></label>
+    <%= text_field_tag 'settings[endpoint]', settings['endpoint'], :size => 70 %>
+    <em class="info"><%= l(:label_sensei_endpoint_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_api_key"><%= l(:label_sensei_api_key) %></label>
+    <%= password_field_tag 'settings[api_key]', settings['api_key'], :size => 50 %>
+    <em class="info"><%= l(:label_sensei_api_key_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_model"><%= l(:label_sensei_model) %></label>
+    <%= text_field_tag 'settings[model]', settings['model'], :size => 40 %>
+    <em class="info"><%= l(:label_sensei_model_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_temperature"><%= l(:label_sensei_temperature) %></label>
+    <%= text_field_tag 'settings[temperature]', settings['temperature'], :size => 5 %>
+  </p>
+
+  <p>
+    <label for="settings_request_timeout"><%= l(:label_sensei_request_timeout) %></label>
+    <%= text_field_tag 'settings[request_timeout]', settings['request_timeout'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_request_timeout_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_max_pending_proposals"><%= l(:label_sensei_max_pending_proposals) %></label>
+    <%= text_field_tag 'settings[max_pending_proposals]', settings['max_pending_proposals'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_max_pending_proposals_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_retention_days"><%= l(:label_sensei_retention_days) %></label>
+    <%= text_field_tag 'settings[retention_days]', settings['retention_days'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_retention_days_info) %></em>
+  </p>
+</div>

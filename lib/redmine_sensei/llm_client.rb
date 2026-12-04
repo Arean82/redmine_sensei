@@ -1,0 +1,182 @@
+# frozen_string_literal: true
+
+require 'net/http'
+require 'uri'
+require 'json'
+
+module RedmineSensei
+  # Minimal OpenAI-compatible chat client. Deliberately dependency-free: the
+  # plugin does not force a gem on installations that already run a provider.
+  #
+  # Retries once on 429/5xx. That is the whole resilience story: a timeout or a
+  # bad answer fails the run and is visible in the runs list, rather than being
+  # hidden behind a long retry chain that keeps a job busy.
+  class LlmClient
+    class Error < StandardError; end
+    class ConfigurationError < Error; end
+    class ResponseError < Error; end
+    class TransportError < Error; end
+
+    Response = Struct.new(:content, :model, :prompt_tokens, :completion_tokens,
+                          :latency_ms, keyword_init: true)
+
+    RETRYABLE_STATUS = [429, 500, 502, 503, 504].freeze
+    MAX_ATTEMPTS = 2
+    RETRY_DELAY = 1
+    ERROR_BODY_PREVIEW = 200
+
+    # Accepts either a base URL (…/v1) or the full completions URL, so an
+    # operator can paste the value their provider documents.
+    def self.completions_url(endpoint)
+      uri = URI.parse(endpoint.to_s)
+      path = uri.path.to_s
+      path = "#{path.chomp('/')}/chat/completions" unless path.end_with?('/chat/completions')
+      uri.path = path
+      uri.to_s
+    rescue URI::InvalidURIError
+      endpoint.to_s
+    end
+
+    def initialize(settings = RedmineSensei.settings, api_key: nil, http_factory: nil, sleeper: nil)
+      @settings = settings
+      @api_key = api_key
+      @http_factory = http_factory
+      @sleeper = sleeper || ->(seconds) { Kernel.sleep(seconds) }
+    end
+
+    def configured?
+      endpoint.present? && api_key.present? && model.present?
+    end
+
+    def chat(messages)
+      ensure_configured!
+      uri = URI.parse(endpoint)
+      ensure_supported_scheme!(uri)
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      response = send_with_retries(uri, messages)
+      latency = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+
+      interpret(response, latency)
+    rescue URI::InvalidURIError
+      raise ConfigurationError, 'Sensei endpoint is not a valid URL'
+    rescue Timeout::Error, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::EADDRNOTAVAIL,
+           SocketError, OpenSSL::SSL::SSLError, EOFError, IOError => e
+      raise TransportError, "#{e.class}: #{e.message}"
+    end
+
+    private
+
+    def ensure_configured!
+      return if configured?
+
+      raise ConfigurationError,
+            'Sensei is not configured: set the endpoint, API key and model in the plugin settings'
+    end
+
+    def ensure_supported_scheme!(uri)
+      return if %w[http https].include?(uri.scheme) && uri.host.present?
+
+      raise ConfigurationError, 'Sensei endpoint must be an absolute http or https URL'
+    end
+
+    def send_with_retries(uri, messages)
+      attempts = 0
+      loop do
+        attempts += 1
+        response = request_once(uri, messages)
+        return response unless retryable?(response) && attempts < MAX_ATTEMPTS
+
+        @sleeper.call(RETRY_DELAY)
+        Rails.logger.warn("redmine_sensei: provider returned #{response.code}, retrying")
+      end
+    end
+
+    def request_once(uri, messages)
+      request = Net::HTTP::Post.new(URI.parse(completions_url).request_uri)
+      request['Content-Type'] = 'application/json'
+      request['Authorization'] = "Bearer #{api_key}"
+      request.body = body(messages)
+      http_for(uri).request(request)
+    end
+
+    def http_for(uri)
+      return @http_factory.call(uri) if @http_factory
+
+      http = Net::HTTP.new(uri.host, uri.port)
+      http.use_ssl = uri.scheme == 'https'
+      http.open_timeout = timeout
+      http.read_timeout = timeout
+      http
+    end
+
+    def body(messages)
+      {
+        :model => model,
+        :messages => messages,
+        :temperature => temperature
+      }.to_json
+    end
+
+    def interpret(response, latency)
+      unless response.is_a?(Net::HTTPSuccess)
+        return raise ResponseError, "provider returned HTTP #{response.code}: #{preview(response.body)}"
+      end
+
+      body = JSON.parse(response.body.to_s)
+      content = body.dig('choices', 0, 'message', 'content')
+      raise ResponseError, 'provider returned no message content' if content.nil?
+
+      usage = body['usage'] || {}
+      Response.new(
+        :content => content,
+        :model => body['model'] || model,
+        :prompt_tokens => usage['prompt_tokens'],
+        :completion_tokens => usage['completion_tokens'],
+        :latency_ms => latency
+      )
+    rescue JSON::ParserError
+      raise ResponseError, 'provider returned a response that is not JSON'
+    end
+
+    def retryable?(response)
+      RETRYABLE_STATUS.include?(response.code.to_i)
+    end
+
+    def preview(body)
+      text = body.to_s.strip
+      text.length > ERROR_BODY_PREVIEW ? "#{text[0, ERROR_BODY_PREVIEW]}…" : text
+    end
+
+    def completions_url
+      self.class.completions_url(endpoint)
+    end
+
+    def endpoint
+      @settings['endpoint'].to_s.strip
+    end
+
+    # Environment first, then the stored setting, so a deployment can keep the
+    # key out of the database without changing how the plugin is configured.
+    def api_key
+      return @api_key if @api_key.present?
+
+      from_env = ENV[RedmineSensei::API_KEY_ENV].to_s.strip
+      return from_env if from_env.present?
+
+      @settings['api_key'].to_s.strip
+    end
+
+    def model
+      @settings['model'].to_s.strip
+    end
+
+    def timeout
+      RedmineSensei.request_timeout(@settings)
+    end
+
+    def temperature
+      RedmineSensei.temperature(@settings)
+    end
+  end
+end

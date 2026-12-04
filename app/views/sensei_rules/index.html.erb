@@ -1,0 +1,59 @@
+<h2><%= l(:label_sensei_rules) %></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_runs), sensei_runs_path, :class => 'icon icon-list' %>
+  <%= link_to l(:label_sensei_rule_new), new_sensei_rule_path, :class => 'icon icon-add' %>
+</div>
+
+<% unless RedmineSensei.enabled? %>
+  <div class="flash warning"><%= l(:warning_sensei_disabled) %></div>
+<% end %>
+<% unless RedmineSensei::LlmClient.new.configured? %>
+  <div class="flash warning"><%= l(:warning_sensei_not_configured) %></div>
+<% end %>
+
+<% if @rules.empty? %>
+  <p class="nodata"><%= l(:label_sensei_no_rules) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:field_name) %></th>
+        <th><%= l(:label_sensei_project) %></th>
+        <th><%= l(:label_sensei_trigger_event) %></th>
+        <th><%= l(:label_sensei_allowed_fields) %></th>
+        <th><%= l(:label_sensei_auto_apply) %></th>
+        <th><%= l(:label_sensei_pending_proposals) %></th>
+        <th><%= l(:label_sensei_last_run) %></th>
+        <th><%= l(:field_enabled) %></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @rules.each do |rule| %>
+        <tr class="<%= cycle('odd', 'even') %>">
+          <td><%= link_to rule.name, edit_sensei_rule_path(rule) %></td>
+          <td><%= rule.project ? link_to_project(rule.project) : l(:label_sensei_all_projects) %></td>
+          <td><%= l("sensei.event.#{rule.trigger_event}") %></td>
+          <td><%= rule.allowed_fields.map { |field| l("sensei.field.#{field}") }.join(', ') %></td>
+          <td><%= rule.auto_apply? ? l(:general_text_yes) : l(:general_text_no) %></td>
+          <td><%= @pending_counts[rule.id].to_i %></td>
+          <td>
+            <% if (run = @last_runs[rule.id]) %>
+              <%= link_to l("sensei.run_status.#{run.status}"), sensei_runs_path(:rule_id => rule.id) %>
+              <span class="sensei-run-time"><%= format_time(run.created_at) %></span>
+            <% else %>
+              -
+            <% end %>
+          </td>
+          <td><%= rule.enabled? ? l(:general_text_yes) : l(:general_text_no) %></td>
+          <td class="buttons">
+            <%= link_to l(:button_edit), edit_sensei_rule_path(rule), :class => 'icon icon-edit' %>
+            <%= link_to l(:button_delete), sensei_rule_path(rule), :method => :delete,
+                        :data => { :confirm => l(:text_are_you_sure) }, :class => 'icon icon-del' %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

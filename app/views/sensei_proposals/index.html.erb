@@ -1,0 +1,43 @@
+<h2><%= l(:label_sensei_proposals) %></h2>
+
+<div class="contextual">
+  <%= form_tag(@project ? project_sensei_proposals_path(@project) : sensei_proposals_path, :method => :get) do %>
+    <%= select_tag 'status',
+                   options_for_select(
+                     SenseiProposal::STATUSES.map { |status| [l("sensei.status.#{status}"), status] } +
+                     [[l(:label_sensei_all_statuses), 'all']],
+                     @status
+                   ),
+                   :onchange => 'this.form.submit()' %>
+  <% end %>
+</div>
+
+<% if @proposals.empty? %>
+  <p class="nodata"><%= l(:label_sensei_no_proposals) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:field_issue) %></th>
+        <th><%= l(:label_sensei_rule) %></th>
+        <th><%= l(:label_sensei_changes) %></th>
+        <th><%= l(:field_status) %></th>
+        <th><%= l(:field_created_on) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @proposals.each do |proposal| %>
+        <tr id="sensei-proposal-<%= proposal.id %>" class="<%= cycle('odd', 'even') %>">
+          <td><%= link_to_issue(proposal.issue, :project => @project.nil?) %></td>
+          <td><%= proposal.rule&.name || '-' %></td>
+          <td><%= link_to(proposal.changes.keys.map { |field| l("sensei.field.#{field}") }.join(', '),
+                          sensei_proposal_path(proposal)) %></td>
+          <td><span class="sensei-status sensei-status-<%= proposal.status %>"><%= l("sensei.status.#{proposal.status}") %></span></td>
+          <td><%= format_time(proposal.created_at) %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+
+  <p class="pagination"><%= pagination_links_full @proposal_pages, @proposal_count %></p>
+<% end %>

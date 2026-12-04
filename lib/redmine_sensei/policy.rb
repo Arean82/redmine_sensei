@@ -1,0 +1,169 @@
+# frozen_string_literal: true
+
+module RedmineSensei
+  # Validates a model's proposed changes against Redmine's own data before
+  # anything is stored as a proposal.
+  #
+  # Everything here is deterministic and independent of the model: a field that
+  # is not whitelisted on the rule is dropped, a value that does not resolve to
+  # an active record is rejected with a reason, and a value identical to the
+  # current one is dropped as a no-op. Nothing raises on bad input; the caller
+  # gets accepted, rejected and errors back.
+  class Policy
+    Result = Struct.new(:accepted, :rejected, :errors, keyword_init: true) do
+      def accepted?
+        errors.empty? && accepted.any?
+      end
+
+      def rejected?
+        rejected.any? || errors.any?
+      end
+    end
+
+    attr_reader :issue, :rule
+
+    def initialize(issue, rule)
+      @issue = issue
+      @rule = rule
+    end
+
+    def allowed_fields
+      rule.allowed_fields & RedmineSensei::FIELDS
+    end
+
+    # changes: Hash of field name => value, as produced by the model.
+    def filter(changes)
+      accepted = {}
+      rejected = {}
+      errors = []
+
+      unless changes.is_a?(Hash)
+        return Result.new(accepted: accepted, rejected: rejected,
+                          errors: [{ :field => 'changes', :message => 'not a JSON object' }])
+      end
+
+      changes.each do |raw_field, raw_value|
+        field = raw_field.to_s
+        unless allowed_fields.include?(field)
+          rejected[field] = { :value => raw_value, :message => 'field not allowed by this rule' }
+          next
+        end
+
+        value, problem = normalise(field, raw_value)
+        if problem
+          errors << { :field => field, :message => problem }
+        elsif same_value?(field, value, current_value(field))
+          next
+        else
+          accepted[field] = value
+        end
+      end
+
+      Result.new(accepted: accepted, rejected: rejected, errors: errors)
+    end
+
+    def current_value(field)
+      issue.read_attribute(field)
+    end
+
+    # The values to compare against later to detect that an issue changed
+    # between proposal and approval.
+    def baseline(fields = allowed_fields)
+      fields.each_with_object({}) { |field, memo| memo[field] = current_value(field) }
+    end
+
+    private
+
+    def same_value?(field, left, right)
+      if id_field?(field)
+        left.to_i == right.to_i && !(left.nil? ^ right.nil?)
+      else
+        left.to_s == right.to_s
+      end
+    end
+
+    def id_field?(field)
+      field.end_with?('_id')
+    end
+
+    def normalise(field, value)
+      case field
+      when 'subject' then normalise_subject(value)
+      when 'description' then [value.to_s, nil]
+      when 'priority_id' then normalise_priority(value)
+      when 'assigned_to_id' then normalise_assignee(value)
+      when 'tracker_id' then normalise_tracker(value)
+      when 'status_id' then normalise_status(value)
+      else [nil, 'unsupported field']
+      end
+    end
+
+    def normalise_subject(value)
+      text = value.to_s.strip
+      return [nil, 'subject cannot be empty'] if text.empty?
+
+      limit = subject_max_length
+      return [nil, "subject is longer than #{limit} characters"] if text.length > limit
+
+      [text, nil]
+    end
+
+    # nil and '' both mean "no assignee": an unassign is a legitimate change.
+    def normalise_assignee(value)
+      return [nil, nil] if value.nil? || value.to_s.strip.empty?
+
+      id = to_id(value)
+      return [nil, 'assigned_to_id must be an integer'] if id.nil?
+
+      allowed = issue.project ? issue.project.assignable_users(issue.tracker).map(&:id) : []
+      return [nil, "user #{id} cannot be assigned to this issue"] unless allowed.include?(id)
+
+      [id, nil]
+    end
+
+    def normalise_priority(value)
+      id = to_id(value)
+      return [nil, 'priority_id must be an integer'] if id.nil?
+
+      priority = IssuePriority.active.find_by(:id => id)
+      return [nil, "priority #{id} does not exist"] if priority.nil?
+
+      [priority.id, nil]
+    end
+
+    def normalise_tracker(value)
+      id = to_id(value)
+      return [nil, 'tracker_id must be an integer'] if id.nil?
+      return [nil, "tracker #{id} is not enabled for this project"] unless issue.project
+
+      tracker = issue.project.trackers.find_by(:id => id)
+      return [nil, "tracker #{id} is not enabled for this project"] if tracker.nil?
+
+      [tracker.id, nil]
+    end
+
+    def normalise_status(value)
+      id = to_id(value)
+      return [nil, 'status_id must be an integer'] if id.nil?
+
+      status = IssueStatus.find_by(:id => id)
+      return [nil, "status #{id} does not exist"] if status.nil?
+
+      [status.id, nil]
+    end
+
+    def to_id(value)
+      Integer(value.to_s.strip)
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    # Read from the model's own validator instead of repeating 255 in the code.
+    def subject_max_length
+      validator = Issue.validators_on(:subject).detect do |candidate|
+        candidate.is_a?(ActiveModel::Validations::LengthValidator)
+      end
+      validator&.options&.fetch(:maximum, nil) || 255
+    end
+  end
+end

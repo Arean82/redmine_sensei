@@ -1,0 +1,18 @@
+# frozen_string_literal: true
+
+# Plugin routes. Every route is mounted under the plugin's own path space so it
+# cannot shadow a Redmine route.
+get 'projects/:project_id/sensei_proposals', :to => 'sensei_proposals#index', :as => 'project_sensei_proposals'
+
+resources :sensei_proposals, :only => [:index, :show] do
+  member do
+    post :approve
+    post :reject
+    post :revert
+  end
+end
+
+post 'projects/:project_id/sensei/analyze/:issue_id', :to => 'sensei_analysis#create', :as => 'sensei_analyze_issue'
+
+resources :sensei_rules
+resources :sensei_runs, :only => [:index]

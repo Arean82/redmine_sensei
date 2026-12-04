@@ -1,0 +1,81 @@
+<h2>
+  <%= l(:label_sensei_proposal) %> #<%= @proposal.id %>
+  <span class="sensei-status sensei-status-<%= @proposal.status %>"><%= l("sensei.status.#{@proposal.status}") %></span>
+</h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_proposals), @project ? project_sensei_proposals_path(@project) : sensei_proposals_path %>
+</div>
+
+<p><strong><%= l(:field_issue) %>:</strong>
+  <%= @proposal.issue ? link_to_issue(@proposal.issue) : "##{@proposal.issue_id} (#{l(:label_sensei_deleted_issue)})" %></p>
+<p><strong><%= l(:label_sensei_rule) %>:</strong> <%= @proposal.rule&.name || '-' %></p>
+<p><strong><%= l(:label_sensei_model) %>:</strong> <%= @proposal.model || '-' %></p>
+<p><strong><%= l(:label_sensei_created_at) %>:</strong> <%= format_time(@proposal.created_at) %></p>
+
+<% if @proposal.rationale.present? %>
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_rationale) %></legend>
+    <p><%= h(@proposal.rationale) %></p>
+  </fieldset>
+<% end %>
+
+<fieldset class="box">
+  <legend><%= l(:label_sensei_changes) %></legend>
+  <%= sensei_changes_table(@proposal) %>
+</fieldset>
+
+<% if User.current.allowed_to?(:review_sensei_proposals, @proposal.project) %>
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_decision) %></legend>
+
+    <% if @proposal.pending? %>
+      <%= form_tag approve_sensei_proposal_path(@proposal), :method => :post do %>
+        <p><%= label_tag 'note', l(:label_sensei_decision_note) %>
+           <%= text_field_tag 'note', '', :size => 60 %></p>
+        <%= submit_tag l(:button_sensei_approve) %>
+      <% end %>
+
+      <%= form_tag reject_sensei_proposal_path(@proposal), :method => :post do %>
+        <p><%= label_tag 'note', l(:label_sensei_decision_note) %>
+           <%= text_field_tag 'note', '', :size => 60 %></p>
+        <%= submit_tag l(:button_sensei_reject) %>
+      <% end %>
+    <% elsif @proposal.applied? %>
+      <%= form_tag revert_sensei_proposal_path(@proposal), :method => :post do %>
+        <p><em class="info"><%= l(:label_sensei_revert_info) %></em></p>
+        <%= submit_tag l(:button_sensei_revert) %>
+      <% end %>
+    <% else %>
+      <p class="nodata"><%= l(:label_sensei_no_action_available) %></p>
+    <% end %>
+  </fieldset>
+<% end %>
+
+<fieldset class="box">
+  <legend><%= l(:label_sensei_audit_log) %></legend>
+  <% if @audit_entries.empty? %>
+    <p class="nodata"><%= l(:label_sensei_no_audit_entries) %></p>
+  <% else %>
+    <table class="list">
+      <thead>
+        <tr>
+          <th><%= l(:label_sensei_action) %></th>
+          <th><%= l(:field_user) %></th>
+          <th><%= l(:label_sensei_details) %></th>
+          <th><%= l(:field_created_on) %></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @audit_entries.each do |entry| %>
+          <tr>
+            <td><%= l("sensei.audit.#{entry.action}", default: entry.action) %></td>
+            <td><%= entry.user&.name || l(:label_sensei_system) %></td>
+            <td><code><%= h(entry.details.to_json) %></code></td>
+            <td><%= format_time(entry.created_at) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% end %>
+</fieldset>

@@ -1,0 +1,54 @@
+<h2>
+  <%= l(:label_sensei_runs) %>
+  <% if @rule %><small>&middot; <%= h(@rule.name) %></small><% end %>
+</h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_rules), sensei_rules_path %>
+</div>
+
+<%= form_tag(sensei_runs_path, :method => :get) do %>
+  <%= hidden_field_tag 'rule_id', @rule.id if @rule %>
+  <%= select_tag 'status',
+                 options_for_select(
+                   SenseiRun::STATUSES.map { |status| [l("sensei.run_status.#{status}"), status] } +
+                   [[l(:label_sensei_all_statuses), 'all']],
+                   @status
+                 ),
+                 :onchange => 'this.form.submit()' %>
+<% end %>
+
+<% if @runs.empty? %>
+  <p class="nodata"><%= l(:label_sensei_no_runs) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:field_created_on) %></th>
+        <th><%= l(:label_sensei_rule) %></th>
+        <th><%= l(:field_issue) %></th>
+        <th><%= l(:field_status) %></th>
+        <th><%= l(:label_sensei_model) %></th>
+        <th><%= l(:label_sensei_tokens) %></th>
+        <th><%= l(:label_sensei_latency) %></th>
+        <th><%= l(:label_sensei_error) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @runs.each do |run| %>
+        <tr class="<%= cycle('odd', 'even') %>">
+          <td><%= format_time(run.created_at) %></td>
+          <td><%= run.rule&.name || '-' %></td>
+          <td><%= run.issue ? link_to_issue(run.issue) : "##{run.issue_id}" %></td>
+          <td><span class="sensei-status sensei-run-<%= run.status %>"><%= l("sensei.run_status.#{run.status}") %></span></td>
+          <td><%= run.model || '-' %></td>
+          <td><%= [run.prompt_tokens, run.completion_tokens].compact.join(' / ').presence || '-' %></td>
+          <td><%= run.latency_ms ? "#{run.latency_ms} ms" : '-' %></td>
+          <td><%= run.error_message.present? ? truncate(run.error_message, :length => 120) : '' %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+
+  <p class="pagination"><%= pagination_links_full @run_pages, @run_count %></p>
+<% end %>

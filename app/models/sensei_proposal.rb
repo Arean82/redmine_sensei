@@ -1,0 +1,70 @@
+# frozen_string_literal: true
+
+class SenseiProposal < ActiveRecord::Base
+  STATUSES = %w[pending applied rejected reverted stale].freeze
+
+  belongs_to :rule, :class_name => 'SenseiRule', :optional => true
+  belongs_to :issue
+  belongs_to :project
+  belongs_to :reviewed_by, :class_name => 'User', :optional => true
+  belongs_to :applied_by, :class_name => 'User', :optional => true
+  belongs_to :reverted_by, :class_name => 'User', :optional => true
+
+  validates :status, :inclusion => { :in => STATUSES }
+
+  scope :pending, -> { where(:status => 'pending') }
+  scope :newest_first, -> { order(:created_at => :desc) }
+  scope :for_project, ->(project) { where(:project_id => project.id) }
+
+  def pending?
+    status == 'pending'
+  end
+
+  def applied?
+    status == 'applied'
+  end
+
+  def reverted?
+    status == 'reverted'
+  end
+
+  def changes
+    read_json(:changes_payload)
+  end
+
+  def changes=(value)
+    self[:changes_payload] = value.to_json
+  end
+
+  def baseline
+    read_json(:baseline_payload)
+  end
+
+  def baseline=(value)
+    self[:baseline_payload] = value.to_json
+  end
+
+  def applied_changes
+    read_json(:applied_payload)
+  end
+
+  def applied_changes=(value)
+    self[:applied_payload] = value.to_json
+  end
+
+  def touch_stale!
+    update!(:status => 'stale')
+  end
+
+  private
+
+  def read_json(column)
+    value = self[column]
+    return {} if value.blank?
+
+    parsed = JSON.parse(value)
+    parsed.is_a?(Hash) ? parsed : {}
+  rescue JSON::ParserError
+    {}
+  end
+end

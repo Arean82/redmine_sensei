@@ -1,0 +1,39 @@
+# Dependencies
+/.bundle/
+/vendor/bundle/
+/vendor/cache/
+*.gem
+Gemfile.lock
+
+# Logs and temporary files
+/log/
+/tmp/
+*.log
+
+# Test and coverage output
+/coverage/
+/result/
+/test/reports/
+/test/tmp/
+
+# Assets built for the host application
+/public/plugin_assets/
+/assets/builds/
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local environment and secrets
+.env
+.env.*
+
+# Database files from a local test run
+*.sqlite3
+*.sqlite3-journal

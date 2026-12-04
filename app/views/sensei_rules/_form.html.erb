@@ -1,0 +1,49 @@
+<%= labelled_form_for rule, :url => rule.new_record? ? sensei_rules_path : sensei_rule_path(rule),
+                      :html => { :method => rule.new_record? ? :post : :put } do |f| %>
+  <%= error_messages_for 'rule' %>
+
+  <div class="box tabular">
+    <p><%= f.text_field :name, :size => 60, :required => true %></p>
+
+    <p>
+      <%= f.select :project_id,
+                   options_for_select(
+                     [[l(:label_sensei_all_projects), '']] +
+                     Project.active.sorted.map { |project| [project.name, project.id] },
+                     rule.project_id
+                   ) %>
+      <em class="info"><%= l(:label_sensei_project_info) %></em>
+    </p>
+
+    <p>
+      <%= f.select :trigger_event,
+                   SenseiRule::EVENTS.map { |event| [l("sensei.event.#{event}"), event] } %>
+    </p>
+
+    <p>
+      <label><%= l(:label_sensei_allowed_fields) %></label>
+      <% RedmineSensei::FIELDS.each do |field| %>
+        <label class="floating">
+          <%= check_box_tag 'sensei_rule[allowed_fields][]', field,
+                            rule.allowed_fields.include?(field), :id => "sensei_rule_allowed_fields_#{field}" %>
+          <%= l("sensei.field.#{field}") %>
+        </label>
+      <% end %>
+      <em class="info"><%= l(:label_sensei_allowed_fields_info) %></em>
+    </p>
+
+    <p>
+      <%= f.text_area :instruction, :rows => 6, :cols => 80, :required => true %>
+      <em class="info"><%= l(:label_sensei_instruction_info) %></em>
+    </p>
+
+    <p>
+      <%= f.check_box :enabled %>
+      <%= f.check_box :auto_apply %>
+      <em class="info"><%= l(:label_sensei_auto_apply_info) %></em>
+    </p>
+  </div>
+
+  <%= submit_tag l(:button_save) %>
+  <%= link_to l(:button_cancel), sensei_rules_path %>
+<% end %>
