@@ -27,7 +27,8 @@ module RedmineSensei
     'temperature' => '0.2',
     'request_timeout' => '60',
     'max_pending_proposals' => '3',
-    'retention_days' => '90'
+    'retention_days' => '90',
+    'last_pruned_at' => ''
   }.freeze
 
   # Lets an operator keep the key out of the database entirely.
@@ -76,6 +77,17 @@ module RedmineSensei
       value.clamp(0.0, 2.0)
     rescue ArgumentError, TypeError
       0.2
+    end
+
+    # Written by the Prune now action, shown on the settings page. Parsed
+    # defensively because the value travels through a settings form.
+    def last_pruned_at(source = settings)
+      raw = source['last_pruned_at'].to_s.strip
+      return nil if raw.empty?
+
+      Time.zone.parse(raw)
+    rescue ArgumentError
+      nil
     end
 
     def label(field)

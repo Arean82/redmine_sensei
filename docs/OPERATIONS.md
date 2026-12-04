@@ -53,6 +53,13 @@ application. That makes every issue save wait for the provider.
 
 ## Retention
 
+Two ways to run the same job:
+
+- **Prune now** on the plugin settings page (administrator only). It deletes,
+  reports the counts in a flash message, and records the time next to the
+  button. No shell needed.
+- `rake redmine_sensei:prune` for cron, where there is no browser.
+
 ```sh
 bundle exec rake redmine_sensei:prune       RAILS_ENV=production
 bundle exec rake redmine_sensei:stats       RAILS_ENV=production

@@ -76,6 +76,17 @@ class SenseiSettingsTest < ActiveSupport::TestCase
     assert_equal 0.2, RedmineSensei.temperature
   end
 
+  def test_last_pruned_at_is_nil_when_unset_or_invalid
+    store_settings({})
+    assert_nil RedmineSensei.last_pruned_at
+
+    store_settings('last_pruned_at' => 'not a time')
+    assert_nil RedmineSensei.last_pruned_at
+
+    store_settings('last_pruned_at' => Time.utc(2026, 12, 1, 9, 30).iso8601)
+    assert_equal Time.utc(2026, 12, 1, 9, 30), RedmineSensei.last_pruned_at
+  end
+
   def test_without_dispatch_is_nestable_and_restores_the_previous_state
     assert_not RedmineSensei.dispatch_suppressed?
 

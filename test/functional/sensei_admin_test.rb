@@ -23,6 +23,25 @@ class SenseiAdminTest < ActionController::TestCase
     assert_includes @response.body, I18n.t(:label_sensei_models_empty)
   end
 
+  def test_prune_controls_are_on_the_settings_page
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'a[data-method="post"][href="/sensei_maintenance/prune"]', :text => I18n.t(:button_sensei_prune)
+    assert_select 'span.sensei-last-pruned', :text => I18n.t(:label_sensei_never_pruned)
+    assert_select 'input[type="hidden"][name="settings[last_pruned_at]"]'
+  end
+
+  def test_settings_page_shows_the_last_prune_time
+    Setting['plugin_redmine_sensei'] = { 'last_pruned_at' => Time.utc(2026, 12, 1, 9, 30).iso8601 }
+    Setting.clear_cache
+
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'span.sensei-last-pruned', :text => /2026/
+  end
+
   def test_model_field_offers_the_cached_list
     settings = RedmineSensei.settings
     key = RedmineSensei::ModelCatalog.cache_key(settings)

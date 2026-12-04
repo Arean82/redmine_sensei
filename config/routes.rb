@@ -18,3 +18,5 @@ resources :sensei_rules
 resources :sensei_runs, :only => [:index]
 
 get 'sensei_models', :to => 'sensei_models#index', :as => 'sensei_models'
+
+post 'sensei_maintenance/prune', :to => 'sensei_maintenance#prune', :as => 'sensei_prune'

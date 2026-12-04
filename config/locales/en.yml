@@ -65,6 +65,12 @@ en:
   label_sensei_models_cached: "%{count} models reported by the provider, fetched %{time}. Press Detect models after changing the endpoint or key."
   label_sensei_models_empty: "No model list cached yet. Save the settings, then press Detect models — or type the model name directly; providers without a model-list endpoint still work."
   notice_sensei_models_found: "The provider reported %{count} models."
+  button_sensei_prune: "Prune now"
+  label_sensei_last_pruned: "Last pruned"
+  label_sensei_never_pruned: "never"
+  label_sensei_prune_info: "Uses the retention setting above. Deletes runs and proposals that were never applied, with their audit entries. Applied proposals are kept."
+  confirm_sensei_prune: "Delete runs and never-applied proposals older than the retention setting? This cannot be undone."
+  notice_sensei_pruned: "Deleted %{runs} runs, %{proposals} proposals and %{audit_entries} audit entries."
   error_sensei_models: "Could not fetch the model list: %{message}"
 
   button_sensei_approve: "Approve and apply"

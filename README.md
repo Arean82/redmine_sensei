@@ -164,7 +164,7 @@ to clean up.
 | Temperature | 0.2 | Clamped to 0.0–2.0; invalid values fall back |
 | Request timeout | 60 s | Per call |
 | Max pending proposals per issue | 3 | Further analysis is skipped above this |
-| Retention | 90 days | Used by `redmine_sensei:prune` |
+| Retention | 90 days | Older runs and never-applied proposals are pruned; **Prune now** runs it immediately |
 
 Prefer the environment variable for the key: Redmine stores settings in the
 database, where they end up in dumps and backups.
@@ -300,8 +300,10 @@ interface. Errors are `409` for a stale proposal and `422` for a refused write.
 
 - **Queue.** Analysis runs in `RedmineSensei::AnalyzeIssueJob` on the default
   queue. A worker must be running, or proposals will simply appear later.
-- **Retention.** `rake redmine_sensei:prune` deletes runs and never-applied
-  proposals older than the retention setting. Schedule it daily.
+- **Retention.** **Prune now** on the settings page deletes runs and
+  never-applied proposals older than the retention setting and shows when it last
+  ran; `rake redmine_sensei:prune` does the same from cron. Applied proposals are
+  never deleted.
 - **Diagnostics.** `rake redmine_sensei:stats` prints counts per status; the
   runs page shows each call with its error.
 - **Logging.** Lines are prefixed with `redmine_sensei:`. Keys are never logged.
