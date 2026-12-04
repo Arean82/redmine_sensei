@@ -7,6 +7,11 @@ values recorded so it can be reverted.
 
 Version 1.0.0 · Redmine 6.0+ · MIT
 
+[Repository](https://github.com/Arean82/redmine_sensei) ·
+[Issues](https://github.com/Arean82/redmine_sensei/issues) ·
+[Releases](https://github.com/Arean82/redmine_sensei/releases) ·
+[Changelog](CHANGELOG.md)
+
 ---
 
 ## Why this exists
@@ -95,12 +100,54 @@ reference.
 
 ```sh
 cd /path/to/redmine
-git clone <repository> plugins/redmine_sensei
+git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei
 bundle install
 bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
 ```
 
 Restart Redmine. The plugin is disabled until an administrator configures it.
+
+Without git, download the release archive from
+[Releases](https://github.com/Arean82/redmine_sensei/releases) and unpack it as
+`plugins/redmine_sensei`, then run the two commands above.
+
+## Upgrade
+
+```sh
+cd /path/to/redmine
+git -C plugins/redmine_sensei pull
+bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
+```
+
+Restart Redmine. Settings added in a newer version appear with their defaults;
+stored values are not touched.
+
+## Uninstall
+
+```sh
+cd /path/to/redmine
+bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0 RAILS_ENV=production
+rm -rf plugins/redmine_sensei
+```
+
+Then restart Redmine.
+
+The migration down **drops all four tables**, including `sensei_proposals` and
+`sensei_audit_entries` — the record of what was changed and how to undo it. If
+that record matters, export it first:
+
+```sh
+pg_dump -t 'sensei_*' "$REDMINE_DATABASE" > sensei_backup.sql
+```
+
+Before removing the directory, optionally disable the **Sensei** module on each
+project (**Project → Settings → Modules**) so no project keeps a module whose
+permissions no longer exist. Role permissions for `view_sensei_proposals`,
+`review_sensei_proposals` and `run_sensei_analysis` disappear with the plugin;
+the rows left in the roles table are inert.
+
+Nothing else is written outside the database — there are no files, assets or gems
+to clean up.
 
 ## Configuration
 
@@ -254,6 +301,7 @@ controllers.
 - No per-project budget or rate limiter.
 - English UI strings only.
 - No GraphQL layer: Redmine has no GraphQL API, so there is no such layer here.
+- Uninstalling drops the audit trail with the tables (see [Uninstall](#uninstall)).
 
 ## Contributing
 

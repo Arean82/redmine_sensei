@@ -4,7 +4,7 @@
 
 ```sh
 cd /path/to/redmine
-git clone <repository> plugins/redmine_sensei   # or copy the directory
+git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei   # or copy the directory
 bundle install
 bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
 ```
