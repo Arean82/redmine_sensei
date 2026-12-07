@@ -28,7 +28,9 @@ module RedmineSensei
     'request_timeout' => '60',
     'max_pending_proposals' => '3',
     'retention_days' => '90',
-    'last_pruned_at' => ''
+    'last_pruned_at' => '',
+    'dry_run' => '0',
+    'system_instructions' => ''
   }.freeze
 
   # Lets an operator keep the key out of the database entirely.
@@ -46,6 +48,22 @@ module RedmineSensei
 
     def enabled?
       settings['enabled'].to_s == '1'
+    end
+
+    def dry_run?
+      settings['dry_run'].to_s == '1'
+    end
+
+    def system_instructions
+      settings['system_instructions'].to_s.strip
+    end
+
+    def context_providers
+      @context_providers ||= {}
+    end
+
+    def register_context_provider(name, &block)
+      context_providers[name.to_sym] = block if block_given?
     end
 
     # The environment wins over the stored value, so a deployment can inject the

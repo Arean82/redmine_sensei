@@ -41,7 +41,7 @@ class SenseiProposalsController < ApplicationController
   end
 
   def show
-    @audit_entries = SenseiAuditEntry.where(:proposal_id => @proposal.id).newest_first.to_a
+    @audit_entries = SenseiAuditEntry.where(:proposal_id => @proposal.id).includes(:user).newest_first.to_a
 
     respond_to do |format|
       format.html
@@ -62,6 +62,9 @@ class SenseiProposalsController < ApplicationController
   def reject
     unless @proposal.pending?
       return respond_error(RedmineSensei::Applier::Error.new('only a pending proposal can be rejected'), :reject)
+    end
+    unless @proposal.issue&.editable?(User.current) || User.current.admin?
+      return respond_error(RedmineSensei::Applier::Error.new('issue is not editable'), :reject)
     end
 
     @proposal.update!(:status => 'rejected', :reviewed_by_id => User.current.id)
@@ -95,7 +98,7 @@ class SenseiProposalsController < ApplicationController
 
   def find_proposal
     @proposal = SenseiProposal.find_by(:id => params[:id])
-    render_404 if @proposal.nil?
+    return render_404 if @proposal.nil?
 
     @project ||= @proposal.project
   end

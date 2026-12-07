@@ -18,6 +18,14 @@ class SenseiAnalysisController < ApplicationController
     rules = SenseiRule.enabled.for_project(@project).to_a
     return respond_failure('no enabled Sensei rule applies to this project', :unprocessable_entity) if rules.empty?
 
+    if ActiveModel::Type::Boolean.new.cast(params[:async])
+      RedmineSensei::AnalyzeIssueJob.perform_later(@issue.id, 'manual')
+      return respond_to do |format|
+        format.html { redirect_to project_sensei_proposals_path(@project) }
+        format.json { render :json => { :queued => true, :issue_id => @issue.id }, :status => :accepted }
+      end
+    end
+
     proposals = rules.filter_map do |rule|
       RedmineSensei::Analyzer.new(:rule => rule, :issue => @issue).call
     end

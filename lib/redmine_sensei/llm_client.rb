@@ -114,7 +114,8 @@ module RedmineSensei
       {
         :model => model,
         :messages => messages,
-        :temperature => temperature
+        :temperature => temperature,
+        :response_format => { :type => 'json_object' }
       }.to_json
     end
 

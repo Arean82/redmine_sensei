@@ -73,10 +73,10 @@
     <% else %>
       <span class="sensei-last-pruned"><%= l(:label_sensei_never_pruned) %></span>
     <% end %>
-    <%= link_to l(:button_sensei_prune), sensei_prune_path,
-                :method => :post,
-                :data => { :confirm => l(:confirm_sensei_prune) },
-                :class => 'button' %>
+    <%= button_to l(:button_sensei_prune), sensei_prune_path,
+                  :method => :post,
+                  :data => { :confirm => l(:confirm_sensei_prune) },
+                  :class => 'button' %>
     <%# Carried through the settings form so saving the page does not erase it. %>
     <%= hidden_field_tag 'settings[last_pruned_at]', settings['last_pruned_at'] %>
     <em class="info"><%= l(:label_sensei_prune_info) %></em>

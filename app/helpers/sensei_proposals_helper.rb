@@ -5,15 +5,18 @@ module SenseiProposalsHelper
   # issue's project so a reviewer sees "Alice" instead of 42, and long text is
   # truncated for the list views only.
   def sensei_value(issue, field, value, truncate_text: false)
+    @sensei_lookup_cache ||= {}
     case field
     when 'priority_id'
-      IssuePriority.find_by(:id => value)&.name || "-"
+      @sensei_lookup_cache[[field, value]] ||= IssuePriority.find_by(:id => value)&.name || "-"
     when 'assigned_to_id'
-      value.nil? ? l(:label_sensei_unassigned) : (Principal.find_by(:id => value)&.name || "-")
+      return l(:label_sensei_unassigned) if value.nil?
+
+      @sensei_lookup_cache[[field, value]] ||= Principal.find_by(:id => value)&.name || "-"
     when 'tracker_id'
-      IssueTracker.find_by(:id => value)&.name || "-"
+      @sensei_lookup_cache[[field, value]] ||= Tracker.find_by(:id => value)&.name || "-"
     when 'status_id'
-      IssueStatus.find_by(:id => value)&.name || "-"
+      @sensei_lookup_cache[[field, value]] ||= IssueStatus.find_by(:id => value)&.name || "-"
     else
       text = value.to_s
       truncate_text ? truncate(text, :length => 120) : text
