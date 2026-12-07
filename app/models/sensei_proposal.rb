@@ -3,6 +3,10 @@
 class SenseiProposal < ActiveRecord::Base
   STATUSES = %w[pending applied rejected reverted stale].freeze
 
+  # Why a reviewer rejected a proposal. Aggregated per rule, this is what tells
+  # an administrator whether the instruction or the model is at fault.
+  REJECTION_REASONS = %w[wrong_value bad_wording hallucinated not_needed other].freeze
+
   belongs_to :rule, :class_name => 'SenseiRule', :optional => true
   belongs_to :issue
   belongs_to :project
@@ -11,6 +15,15 @@ class SenseiProposal < ActiveRecord::Base
   belongs_to :reverted_by, :class_name => 'User', :optional => true
 
   validates :status, :inclusion => { :in => STATUSES }
+  validates :rejection_reason, :inclusion => { :in => REJECTION_REASONS }, :allow_nil => true
+
+  scope :rejected_since, ->(time) { where(:status => 'rejected').where('created_at >= ?', time) }
+
+  # Counts per reason, with the nil bucket named so the view has one shape.
+  def self.rejection_reason_counts(since: 30.days.ago)
+    counts = rejected_since(since).group(:rejection_reason).count
+    counts.transform_keys { |key| key.presence || 'unspecified' }
+  end
 
   scope :pending, -> { where(:status => 'pending') }
   scope :newest_first, -> { order(:created_at => :desc) }

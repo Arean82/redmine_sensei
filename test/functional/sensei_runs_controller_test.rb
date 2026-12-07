@@ -30,6 +30,20 @@ class SenseiRunsControllerTest < ActionController::TestCase
     assert_includes @response.body, @rule.name
   end
 
+  def test_index_shows_per_field_decisions
+    SenseiRun.where(:rule_id => @rule.id).delete_all
+    SenseiRun.create!(:rule => @rule, :issue => @issue, :status => 'skipped',
+                      :error_message => 'priority_id: priority 99999 does not exist',
+                      :details => { :errors => [{ 'field' => 'priority_id',
+                                                  'message' => 'priority 99999 does not exist' }] })
+
+    get :index
+
+    assert_response :success
+    assert_includes @response.body, 'sensei-decision-refused'
+    assert_includes @response.body, 'priority 99999 does not exist'
+  end
+
   def test_anonymous_is_redirected
     @request.session[:user_id] = nil
     get :index

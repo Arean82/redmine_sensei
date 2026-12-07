@@ -27,8 +27,11 @@ module RedmineSensei
       @rule = rule
     end
 
+    # Base fields plus the custom fields that actually exist. A stored id whose
+    # custom field was deleted after the rule was written is dropped here rather
+    # than failing later on every write.
     def allowed_fields
-      rule.allowed_fields & RedmineSensei::FIELDS
+      rule.allowed_fields.select { |field| RedmineSensei.valid_field?(field) }
     end
 
     # changes: Hash of field name => value, as produced by the model.
@@ -63,7 +66,10 @@ module RedmineSensei
     end
 
     def current_value(field)
-      issue.read_attribute(field)
+      id = RedmineSensei.custom_field_id(field)
+      return issue.read_attribute(field) if id.nil?
+
+      issue.custom_field_value(id)
     end
 
     # The values to compare against later to detect that an issue changed
@@ -78,7 +84,7 @@ module RedmineSensei
       if id_field?(field)
         left.to_i == right.to_i && !(left.nil? ^ right.nil?)
       else
-        left.to_s == right.to_s
+        RedmineSensei.comparable_value(left) == RedmineSensei.comparable_value(right)
       end
     end
 
@@ -87,6 +93,8 @@ module RedmineSensei
     end
 
     def normalise(field, value)
+      return normalise_custom_field(field, value) if RedmineSensei.custom_field_field?(field)
+
       case field
       when 'subject' then normalise_subject(value)
       when 'description' then [value.to_s, nil]
@@ -140,6 +148,50 @@ module RedmineSensei
       return [nil, "tracker #{id} is not enabled for this project"] if tracker.nil?
 
       [tracker.id, nil]
+    end
+
+    # A custom field value is normalised and validated with the field's own
+    # format, so a list field only accepts its possible values and a date field
+    # only accepts a date. The same validator Redmine runs on save is used, which
+    # keeps this class and the database in agreement.
+    def normalise_custom_field(field, value)
+      custom_field = RedmineSensei.custom_field_for(field)
+      return [nil, 'custom field does not exist'] if custom_field.nil?
+
+      visible = issue.custom_field_values.map(&:custom_field_id)
+      unless visible.include?(custom_field.id)
+        return [nil, 'custom field is not available on this issue']
+      end
+
+      normalised = cast_custom_value(custom_field, value)
+      candidate = CustomFieldValue.new(:custom_field => custom_field,
+                                       :customized => issue,
+                                       :value => normalised)
+      errors = custom_field.format.validate_custom_value(candidate)
+      return [nil, errors.first] if errors.any?
+
+      [normalised, nil]
+    end
+
+    # Checkboxes and multi-selects arrive as arrays; a single value is wrapped so
+    # the format validator sees the same shape the form would send.
+    def cast_custom_value(custom_field, value)
+      case custom_field.field_format
+      when 'bool'
+        value.to_s.in?(%w[1 true yes on]) ? '1' : '0'
+      when 'int'
+        text = value.to_s.strip
+        text.empty? ? '' : Integer(text, 10).to_s
+      when 'float'
+        text = value.to_s.strip
+        text.empty? ? '' : Float(text).to_s
+      when 'date', 'list', 'enumeration', 'string', 'text'
+        custom_field.multiple? ? Array(value).map(&:to_s) : value.to_s.strip
+      else
+        value.to_s
+      end
+    rescue ArgumentError, TypeError
+      value.to_s
     end
 
     def normalise_status(value)

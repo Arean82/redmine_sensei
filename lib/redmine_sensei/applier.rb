@@ -10,6 +10,7 @@ module RedmineSensei
     class Error < StandardError; end
     class StaleError < Error; end
     class ApplyError < Error; end
+    class DryRunError < Error; end
 
     attr_reader :proposal, :user, :note
 
@@ -20,6 +21,13 @@ module RedmineSensei
     end
 
     def apply!
+      # Dry run means "nothing is written automatically", and an approval is a
+      # human click, not an automatic write — but the setting is called dry run,
+      # so it must hold for this path too. Revert stays available: it only undoes
+      # a write that dry run would have prevented anyway.
+      if RedmineSensei.dry_run?
+        raise DryRunError, 'dry run is enabled: nothing is written to an issue'
+      end
       raise Error, 'only a pending proposal can be applied' unless proposal.pending?
 
       issue = load_issue
@@ -34,7 +42,7 @@ module RedmineSensei
       RedmineSensei.without_dispatch do
         as_user do
           issue.init_journal(user, note_for(issue))
-          issue.safe_attributes = changes
+          issue.safe_attributes = attributes_for(issue, changes)
           assert_accepted(issue, changes.keys)
           unless issue.save
             raise ApplyError, issue.errors.full_messages.join(', ')
@@ -72,7 +80,7 @@ module RedmineSensei
       RedmineSensei.without_dispatch do
         as_user do
           issue.init_journal(user, revert_note)
-          issue.safe_attributes = proposal.baseline.slice(*fields)
+          issue.safe_attributes = attributes_for(issue, proposal.baseline.slice(*fields))
           assert_accepted(issue, fields)
           unless issue.save
             raise ApplyError, issue.errors.full_messages.join(', ')
@@ -113,7 +121,7 @@ module RedmineSensei
     def assert_unchanged(issue, expected, label)
       current = snapshot(issue, expected.keys)
       moved = expected.keys.select do |field|
-        current[field].to_s != expected[field].to_s
+        RedmineSensei.comparable_value(current[field]) != RedmineSensei.comparable_value(expected[field])
       end
       return if moved.empty?
 
@@ -123,10 +131,39 @@ module RedmineSensei
       raise StaleError, "issue changed since the proposal was #{label}: #{moved.join(', ')}"
     end
 
+    # Redmine takes custom fields in their own bucket, keyed by id as a string,
+    # and filters that bucket against the fields the writer may edit. Splitting
+    # them out here means the rest of the class can keep treating every field by
+    # its "cf_<id>" name.
+    def attributes_for(issue, fields)
+      attributes = {}
+      custom_values = {}
+
+      fields.each do |field, value|
+        id = RedmineSensei.custom_field_id(field)
+        if id.nil?
+          attributes[field] = value
+        else
+          custom_values[id.to_s] = value
+        end
+      end
+
+      attributes['custom_field_values'] = custom_values if custom_values.any?
+      attributes
+    end
+
     # safe_attributes silently drops fields the user may not set, which would
     # apply a partial change without telling anyone. Fail instead.
     def assert_accepted(issue, fields)
-      dropped = fields.reject { |field| issue.attribute_changed?(field) }
+      editable_ids = issue.editable_custom_field_values(user).map { |value| value.custom_field_id.to_s }
+      dropped = fields.reject do |field|
+        id = RedmineSensei.custom_field_id(field)
+        if id.nil?
+          issue.attribute_changed?(field)
+        else
+          editable_ids.include?(id.to_s)
+        end
+      end
       return if dropped.empty?
 
       raise ApplyError, "not permitted on this issue: #{dropped.join(', ')}"
@@ -144,7 +181,10 @@ module RedmineSensei
     end
 
     def snapshot(issue, fields)
-      fields.each_with_object({}) { |field, memo| memo[field] = issue.read_attribute(field) }
+      fields.each_with_object({}) do |field, memo|
+        id = RedmineSensei.custom_field_id(field)
+        memo[field] = id.nil? ? issue.read_attribute(field) : issue.custom_field_value(id)
+      end
     end
 
     def note_for(issue)

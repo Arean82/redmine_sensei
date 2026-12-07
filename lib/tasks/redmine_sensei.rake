@@ -22,5 +22,6 @@ namespace :redmine_sensei do
     puts "proposals:  #{SenseiProposal.group(:status).count.inspect}"
     puts "runs:       #{SenseiRun.group(:status).count.inspect}"
     puts "retention:  #{RedmineSensei.retention_days} days"
+    puts "rejections (30 days): #{SenseiProposal.rejection_reason_counts.inspect}"
   end
 end

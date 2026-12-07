@@ -5,6 +5,9 @@
 get 'projects/:project_id/sensei_proposals', :to => 'sensei_proposals#index', :as => 'project_sensei_proposals'
 
 resources :sensei_proposals, :only => [:index, :show] do
+  collection do
+    post :bulk
+  end
   member do
     post :approve
     post :reject
@@ -20,3 +23,4 @@ resources :sensei_runs, :only => [:index]
 get 'sensei_models', :to => 'sensei_models#index', :as => 'sensei_models'
 
 post 'sensei_maintenance/prune', :to => 'sensei_maintenance#prune', :as => 'sensei_prune'
+post 'sensei_maintenance/triage', :to => 'sensei_maintenance#triage', :as => 'sensei_sweep'

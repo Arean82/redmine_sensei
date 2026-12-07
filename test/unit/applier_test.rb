@@ -89,6 +89,80 @@ class SenseiApplierTest < ActiveSupport::TestCase
     end
   end
 
+  def test_dry_run_refuses_to_write
+    Setting['plugin_redmine_sensei'] = { 'dry_run' => '1' }
+    Setting.clear_cache
+    original = @issue.priority_id
+    proposal = proposal_for('priority_id' => 5)
+
+    assert_raises(RedmineSensei::Applier::DryRunError) do
+      RedmineSensei::Applier.new(proposal, :user => @admin).apply!
+    end
+
+    assert_equal original, @issue.reload.priority_id
+    assert_equal 'pending', proposal.reload.status
+  ensure
+    Setting['plugin_redmine_sensei'] = {}
+    Setting.clear_cache
+  end
+
+  def test_dry_run_still_allows_reverting_an_applied_proposal
+    original = @issue.priority_id
+    proposal = proposal_for('priority_id' => 5)
+    RedmineSensei::Applier.new(proposal, :user => @admin).apply!
+
+    Setting['plugin_redmine_sensei'] = { 'dry_run' => '1' }
+    Setting.clear_cache
+
+    RedmineSensei::Applier.new(proposal, :user => @admin).revert!
+
+    assert_equal original, @issue.reload.priority_id
+    assert_equal 'reverted', proposal.reload.status
+  ensure
+    Setting['plugin_redmine_sensei'] = {}
+    Setting.clear_cache
+  end
+
+  def custom_field_proposal(changes)
+    rule = SenseiRule.create!(:name => 'CF', :trigger_event => 'issue_updated',
+                              :instruction => 'x', :allowed_fields => %w[cf_1])
+    baseline = changes.keys.each_with_object({}) do |field, memo|
+      memo[field] = @issue.custom_field_value(RedmineSensei.custom_field_id(field))
+    end
+    SenseiProposal.create!(:rule => rule, :issue => @issue, :project_id => @issue.project_id,
+                           :status => 'pending', :changes => changes, :baseline => baseline)
+  end
+
+  def test_apply_writes_and_records_a_custom_field
+    proposal = custom_field_proposal('cf_1' => 'MySQL')
+
+    RedmineSensei::Applier.new(proposal, :user => @admin).apply!
+
+    assert_equal 'applied', proposal.reload.status
+    assert_equal 'MySQL', @issue.reload.custom_field_value(1)
+    assert_equal({ 'cf_1' => 'MySQL' }, proposal.applied_changes)
+  end
+
+  def test_revert_restores_the_custom_field
+    before = @issue.custom_field_value(1)
+    proposal = custom_field_proposal('cf_1' => 'MySQL')
+    RedmineSensei::Applier.new(proposal, :user => @admin).apply!
+
+    RedmineSensei::Applier.new(proposal, :user => @admin).revert!
+
+    assert_equal before.to_s, @issue.reload.custom_field_value(1).to_s
+  end
+
+  def test_apply_refuses_when_the_custom_field_moved
+    proposal = custom_field_proposal('cf_1' => 'MySQL')
+    RedmineSensei.without_dispatch { @issue.update!(:custom_field_values => { '1' => 'Oracle' }) }
+
+    assert_raises(RedmineSensei::Applier::StaleError) do
+      RedmineSensei::Applier.new(proposal, :user => @admin).apply!
+    end
+    assert_equal 'Oracle', @issue.reload.custom_field_value(1)
+  end
+
   def test_apply_records_a_journal_note
     proposal = proposal_for('priority_id' => 5)
     RedmineSensei::Applier.new(proposal, :user => @admin).apply!

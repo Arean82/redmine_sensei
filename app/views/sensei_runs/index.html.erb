@@ -32,6 +32,7 @@
         <th><%= l(:label_sensei_tokens) %></th>
         <th><%= l(:label_sensei_latency) %></th>
         <th><%= l(:label_sensei_error) %></th>
+        <th><%= l(:label_sensei_decisions) %></th>
       </tr>
     </thead>
     <tbody>
@@ -45,6 +46,22 @@
           <td><%= [run.prompt_tokens, run.completion_tokens].compact.join(' / ').presence || '-' %></td>
           <td><%= run.latency_ms ? "#{run.latency_ms} ms" : '-' %></td>
           <td><%= run.error_message.present? ? truncate(run.error_message, :length => 120) : '' %></td>
+          <td>
+            <% rows = run.decision_rows %>
+            <% if rows.empty? %>
+              -
+            <% else %>
+              <table class="sensei-decisions">
+                <% rows.each do |field, kind, message| %>
+                  <tr>
+                    <td><%= h(sensei_field_label(field)) %></td>
+                    <td><span class="sensei-decision sensei-decision-<%= kind %>"><%= l("sensei.decision.#{kind}", default: kind) %></span></td>
+                    <td><%= h(message) %></td>
+                  </tr>
+                <% end %>
+              </table>
+            <% end %>
+          </td>
         </tr>
       <% end %>
     </tbody>

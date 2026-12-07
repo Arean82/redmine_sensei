@@ -23,7 +23,7 @@ Errors follow Redmine's shape and stop at the first problem:
 | 200 | Success |
 | 201 | Analysis ran |
 | 401 | Missing or invalid API key |
-| 403 | The user may not do this here |
+| 403 | The user may not do this here, or dry run is enabled |
 | 404 | No such proposal, project or issue |
 | 409 | The issue changed since the proposal was made |
 | 422 | The write was refused (permission, workflow, validation) |
@@ -93,8 +93,34 @@ issue journal.
 POST /sensei_proposals/12.json/reject
 ```
 
-Optional `note` is stored in the audit entry. Only a `pending` proposal can be
-rejected; otherwise `422`.
+Optional `reason` (one of `wrong_value`, `bad_wording`, `hallucinated`,
+`not_needed`, `other`) and optional `note`, both stored on the proposal and in the
+audit entry. Only a `pending` proposal can be rejected; otherwise `422`. An
+unknown reason is refused with `422`.
+
+## Bulk approve or reject
+
+```
+POST /sensei_proposals/bulk.json
+{ "ids": [12, 13], "operation": "approve" }
+```
+
+For `operation: "reject"`, the same `reason` and `note` parameters apply to every
+selected proposal.
+
+`operation` is `approve` or `reject`. Each proposal is authorised and applied on
+its own; a failure does not abort the batch.
+
+```json
+{
+  "operation": "approve",
+  "done": [12],
+  "failed": [{ "id": 13, "error": "issue changed since the proposal was proposed: priority_id" }]
+}
+```
+
+`200` when at least one succeeded, `422` when every item failed or nothing was
+selected.
 
 ## Revert
 
@@ -120,6 +146,12 @@ when the provider fails or does not implement `/models`.
 ```json
 { "models": ["model-a", "model-b"] }
 ```
+
+## Proposal payload additions
+
+`GET /sensei_proposals/:id.json` includes the `changes` map. The HTML page also
+shows the value recorded before the proposal was made; the API does not expose
+that baseline in 1.3.0.
 
 ## Trigger an analysis
 

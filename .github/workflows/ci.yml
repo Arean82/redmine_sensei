@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Redmine ${{ matrix.redmine }} / Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        redmine: ['6.1-stable', '7.0-stable']
+        ruby: ['3.2', '3.3']
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: redmine
+          POSTGRES_PASSWORD: redmine
+          POSTGRES_DB: redmine_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out the plugin
+        uses: actions/checkout@v4
+        with:
+          path: redmine_sensei
+
+      - name: Check out Redmine
+        uses: actions/checkout@v4
+        with:
+          repository: redmine/redmine
+          ref: ${{ matrix.redmine }}
+          path: redmine
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: false
+
+      - name: Install the plugin where Redmine looks for it
+        run: ln -s "$GITHUB_WORKSPACE/redmine_sensei" redmine/plugins/redmine_sensei
+
+      - name: Configure the database
+        working-directory: redmine
+        run: |
+          cp config/database.yml.example config/database.yml
+          ruby -e '
+            require "yaml"
+            path = "config/database.yml"
+            config = YAML.load_file(path)
+            %w[test development].each do |env|
+              config[env] ||= {}
+              config[env].merge!("adapter" => "postgresql", "database" => "redmine_#{env}",
+                                 "host" => "127.0.0.1", "username" => "redmine",
+                                 "password" => "redmine", "encoding" => "utf8")
+            end
+            File.write(path, config.to_yaml)
+          '
+
+      - name: Install gems
+        working-directory: redmine
+        run: |
+          bundle config set --local without 'development'
+          bundle install --jobs 4 --retry 3
+
+      - name: Prepare the test database
+        working-directory: redmine
+        env:
+          RAILS_ENV: test
+        run: |
+          bundle exec rake db:create db:migrate
+          bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
+
+      - name: Run the plugin test suite
+        working-directory: redmine
+        env:
+          RAILS_ENV: test
+        run: bundle exec rails test plugins/redmine_sensei/test

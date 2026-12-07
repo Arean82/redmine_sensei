@@ -1,6 +1,10 @@
 <h2><%= l(:label_sensei_rules) %></h2>
 
 <div class="contextual">
+  <%= link_to l(:button_sensei_run_sweep), sensei_sweep_path,
+              :method => :post,
+              :data => { :confirm => l(:confirm_sensei_sweep) },
+              :class => 'icon icon-reload' %>
   <%= link_to l(:label_sensei_runs), sensei_runs_path, :class => 'icon icon-list' %>
   <%= link_to l(:label_sensei_rule_new), new_sensei_rule_path, :class => 'icon icon-add' %>
 </div>
@@ -10,6 +14,26 @@
 <% end %>
 <% unless RedmineSensei::LlmClient.new.configured? %>
   <div class="flash warning"><%= l(:warning_sensei_not_configured) %></div>
+<% end %>
+
+<% if @rejection_counts.present? %>
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_rejection_summary) %></legend>
+    <table class="list">
+      <thead>
+        <tr><th><%= l(:label_sensei_rejection_reason) %></th><th><%= l(:label_sensei_count) %></th></tr>
+      </thead>
+      <tbody>
+        <% @rejection_counts.sort_by { |_reason, count| -count }.each do |reason, count| %>
+          <tr>
+            <td><%= reason == 'unspecified' ? l(:label_sensei_reason_unspecified) : l("sensei.rejection.#{reason}", default: reason) %></td>
+            <td><%= count %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    <em class="info"><%= l(:label_sensei_rejection_summary_info) %></em>
+  </fieldset>
 <% end %>
 
 <% if @rules.empty? %>
@@ -25,7 +49,7 @@
         <th><%= l(:label_sensei_auto_apply) %></th>
         <th><%= l(:label_sensei_pending_proposals) %></th>
         <th><%= l(:label_sensei_last_run) %></th>
-        <th><%= l(:field_enabled) %></th>
+        <th><%= l(:label_sensei_enabled_state) %></th>
         <th></th>
       </tr>
     </thead>

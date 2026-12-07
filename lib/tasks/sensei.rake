@@ -1,17 +1,20 @@
 # frozen_string_literal: true
 
 namespace :redmine_sensei do
-  desc 'Run enabled Sensei rules on open/stale issues (env: STALE_DAYS=7, LIMIT=50)'
+  # The scheduler entry point. Each rule owns its own windows (stale_days,
+  # cooldown_days) and its own budget, so there is nothing to pass here; LIMIT is
+  # the plugin-wide safety cap, measured in analyses per sweep.
+  desc 'Queue the scheduled sweep (cron entry point; LIMIT caps analyses per run)'
   task :triage => :environment do
-    next unless RedmineSensei.enabled?
-
-    stale_days = (ENV['STALE_DAYS'] || 7).to_i
-    limit = (ENV['LIMIT'] || 50).to_i
-    cutoff = stale_days.days.ago
-
-    issues = Issue.open.where('issues.updated_on <= ?', cutoff).order(:updated_on => :asc).limit(limit)
-    issues.find_each do |issue|
-      RedmineSensei::AnalyzeIssueJob.perform_later(issue.id, 'scheduled')
+    unless RedmineSensei.enabled?
+      puts 'redmine_sensei: disabled in the plugin settings, nothing to do'
+      next
     end
+
+    limit = ENV['LIMIT'].to_s.strip.to_i
+    limit = RedmineSensei.scheduled_batch_limit unless limit.positive?
+    RedmineSensei::ScheduledSweepJob.perform_later(:limit => limit)
+
+    puts "redmine_sensei: queued the scheduled sweep (cap #{limit} analyses)"
   end
 end

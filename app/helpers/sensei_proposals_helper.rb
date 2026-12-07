@@ -6,6 +6,11 @@ module SenseiProposalsHelper
   # truncated for the list views only.
   def sensei_value(issue, field, value, truncate_text: false)
     @sensei_lookup_cache ||= {}
+
+    if RedmineSensei.custom_field_field?(field)
+      return sensei_custom_value(issue, field, value, truncate_text)
+    end
+
     case field
     when 'priority_id'
       @sensei_lookup_cache[[field, value]] ||= IssuePriority.find_by(:id => value)&.name || "-"
@@ -21,6 +26,34 @@ module SenseiProposalsHelper
       text = value.to_s
       truncate_text ? truncate(text, :length => 120) : text
     end
+  end
+
+  # Resolves a custom field value the way Redmine would render it, falling back
+  # to the raw value when the custom field no longer exists.
+  def sensei_custom_value(issue, field, value, truncate_text)
+    custom_field = RedmineSensei.custom_field_for(field)
+    return "-" if custom_field.nil?
+
+    rendered =
+      if value.nil? || (value.respond_to?(:empty?) && value.empty?)
+        l(:label_sensei_empty_value)
+      else
+        custom_field.format.formatted_value(self, custom_field, value, issue, false)
+      end
+    truncate_text ? truncate(strip_tags(rendered.to_s), :length => 120) : rendered
+  end
+
+  # The value as it was when the proposal was made, which is what a reviewer
+  # needs to compare against; the issue may have changed since.
+  def sensei_baseline_value(proposal, field, truncate_text: false)
+    stored = proposal.baseline[field]
+    return l(:label_sensei_empty_value) if stored.nil? || (stored.respond_to?(:empty?) && stored.empty?)
+
+    sensei_value(proposal.issue, field, stored, truncate_text: truncate_text)
+  end
+
+  def sensei_field_label(field)
+    RedmineSensei.field_label(field)
   end
 
   def sensei_changes_table(proposal, truncate_text: false)

@@ -16,6 +16,7 @@ happens when a step fails.
 | `RedmineSensei::JsonReader` | Extracts the JSON object from a model reply. |
 | `RedmineSensei::Applier` | The only code that writes to an issue. |
 | `RedmineSensei::Pruner` | Deletes expired diagnostics. |
+| `RedmineSensei::Budget` | Daily call and token allowances, counted from runs. |
 | `RedmineSensei::ModelCatalog` | Reads the provider's `/models` list for the settings page. |
 | `SenseiRule`, `SenseiProposal`, `SenseiRun`, `SenseiAuditEntry` | Persistence. |
 
@@ -156,6 +157,74 @@ Append-only: there is no code path that updates or deletes a row except
   window but is not a mutex; duplicates are visible to the reviewer, who
   approves one and rejects the other.
 - Job idempotency is per event: nothing retries an analysis on its own.
+
+## Custom fields
+
+A field named `cf_<id>` is an issue custom field, matching Redmine's own
+parameter naming. Three places understand it:
+
+- `Policy` resolves the field, normalises the value by format and validates it
+  with `custom_field.format.validate_custom_value` — the same check Redmine runs
+  on save.
+- `Applier` moves those values into `safe_attributes['custom_field_values']`,
+  keyed by id as a string, which is the bucket Redmine filters against
+  `editable_custom_field_values`. The acceptance check uses that same list, so a
+  field the writer may not edit fails the apply instead of being dropped.
+- `Analyzer` sends the current value and, for list and enumeration fields, the
+  possible values, so the model chooses one that exists.
+
+Comparison of change and of staleness uses `RedmineSensei.comparable_value`,
+which sorts arrays: multi-value custom fields do not come back in a stable order.
+
+## Scheduling
+
+`SenseiRule#trigger_event` can be `issue_scheduled`. `ScheduledSweepJob` walks
+those rules and, per rule, selects candidates with `Issue.visible(rule.author)`,
+open state, `updated_on <= stale_days.ago`, restricted to the rule's project (or
+to projects with the Sensei module for a global rule), and excluding issues that
+already have a proposal from that rule within `cooldown_days`. It stops at the
+batch limit. The rake task and the rules-page button both queue this one job; no
+in-process timer exists, so a missed cron entry simply means no sweep.
+
+## Deduplication
+
+Before a proposal is stored, the analyzer compares the accepted changes with the
+pending proposals of the same rule and issue. An exact match is recorded as a
+skipped run naming the existing proposal, so a reviewer never sees the same
+change twice and a second approval cannot duplicate the journal entry.
+
+## Budgets
+
+`Budget.check(rule)` is called before every provider request. It counts runs
+with a counted status in the current day — `skipped` is not counted because no
+request was made — for the rule when the rule has its own limit, otherwise for
+the whole plugin. A rule limit of 0 defers to the plugin setting, and 0 there
+means unlimited. Exceeding either limit records a `skipped` run with the reason
+and returns without calling the provider.
+
+## Context providers
+
+Another plugin can contribute a section to the prompt without touching Sensei:
+
+```ruby
+RedmineSensei.register_context_provider(:customer_sla) do |issue, rule|
+  "SLA: #{issue.custom_field_value(12)}"
+end
+```
+
+Each block receives the issue and the rule and returns text, or nil to add
+nothing. A raising provider is logged and skipped — one bad contributor cannot
+cost the analysis. Redmine re-runs plugin initializers on every reload in
+development, so a plugin that registers a block should also be able to
+re-register it; nothing here holds a reference across reloads except the block
+itself, which is why the registry is reset rather than merged
+(`RedmineSensei.reset_context_providers!`).
+
+## Dry run
+
+`dry_run` is enforced in `Applier#apply!`, not only around auto-apply: with it
+on, no code path writes to an issue. Revert is still allowed, because it only
+undoes a write that must have happened before dry run was enabled.
 
 ## Deliberate non-goals
 

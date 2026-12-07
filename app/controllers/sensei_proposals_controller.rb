@@ -15,7 +15,7 @@ class SenseiProposalsController < ApplicationController
   before_action :authorize_view, :only => [:show]
   before_action :authorize_review, :only => [:approve, :reject, :revert]
 
-  accept_api_auth :index, :show, :approve, :reject, :revert
+  accept_api_auth :index, :show, :approve, :reject, :revert, :bulk
 
   def index
     @status = params[:status].to_s
@@ -60,20 +60,58 @@ class SenseiProposalsController < ApplicationController
   end
 
   def reject
-    unless @proposal.pending?
-      return respond_error(RedmineSensei::Applier::Error.new('only a pending proposal can be rejected'), :reject)
-    end
-    unless @proposal.issue&.editable?(User.current) || User.current.admin?
-      return respond_error(RedmineSensei::Applier::Error.new('issue is not editable'), :reject)
+    # Rejecting writes nothing to the issue, so it needs the review permission
+    # only: an issue that has since become read-only must still be rejectable,
+    # otherwise its proposal stays pending forever.
+    begin
+      reject_proposal!(@proposal, params[:note], params[:reason])
+    rescue RedmineSensei::Applier::Error => e
+      return respond_error(e, :reject)
     end
 
-    @proposal.update!(:status => 'rejected', :reviewed_by_id => User.current.id)
-    SenseiAuditEntry.record(:rejected, :proposal => @proposal, :user => User.current,
-                                       :details => { :note => params[:note].to_s })
     respond_to do |format|
       format.html { redirect_to sensei_proposal_path(@proposal), :notice => l(:notice_sensei_rejected) }
       format.json { render :json => proposal_json(@proposal.reload), :status => :ok }
     end
+  end
+
+  # Bulk approve or reject. Each proposal is authorised and applied on its own,
+  # so one stale or forbidden item does not stop the rest; the flash reports what
+  # happened. This is the only path that needs more than one write, so failures
+  # are collected instead of raised.
+  def bulk
+    ids = Array(params[:ids]).map(&:to_i).uniq.reject(&:zero?)
+    operation = params[:operation].to_s
+    unless %w[approve reject].include?(operation)
+      return respond_bulk(operation, [], [[nil, l(:error_sensei_unknown_operation)]])
+    end
+    if ids.empty?
+      return respond_bulk(operation, [], [[nil, l(:error_sensei_nothing_selected)]])
+    end
+
+    done = []
+    failures = []
+
+    SenseiProposal.where(:id => ids).includes(:issue, :project).find_each do |proposal|
+      if !User.current.allowed_to?(:review_sensei_proposals, proposal.project)
+        failures << [proposal.id, l(:error_sensei_not_allowed)]
+        next
+      end
+
+      begin
+        case operation
+        when 'approve'
+          RedmineSensei::Applier.new(proposal, :user => User.current).apply!
+        when 'reject'
+          reject_proposal!(proposal, params[:note], params[:reason])
+        end
+        done << proposal.id
+      rescue RedmineSensei::Applier::Error, ActiveRecord::RecordInvalid => e
+        failures << [proposal.id, e.message]
+      end
+    end
+
+    respond_bulk(operation, done, failures)
   end
 
   def revert
@@ -87,6 +125,39 @@ class SenseiProposalsController < ApplicationController
   end
 
   private
+
+  def reject_proposal!(proposal, note, reason)
+    unless proposal.pending?
+      raise RedmineSensei::Applier::Error, l(:error_sensei_reject_not_pending)
+    end
+
+    reason = reason.presence if reason.present?
+    if reason && !SenseiProposal::REJECTION_REASONS.include?(reason)
+      raise RedmineSensei::Applier::Error, l(:error_sensei_unknown_reason, :reason => reason)
+    end
+
+    proposal.update!(:status => 'rejected', :reviewed_by_id => User.current.id,
+                     :rejection_reason => reason)
+    SenseiAuditEntry.record(:rejected, :proposal => proposal, :user => User.current,
+                                       :details => { :note => note.to_s, :reason => reason.to_s })
+  end
+
+  def respond_bulk(operation, done, failures)
+    summary = l(:"notice_sensei_bulk_#{operation}", :count => done.size, :failed => failures.size)
+
+    respond_to do |format|
+      format.html do
+        flash[:notice] = summary
+        failures.each { |id, message| flash[:warning] = [flash[:warning], id ? "##{id}: #{message}" : message].compact.join(' | ') }
+        redirect_back_or_default(@project ? project_sensei_proposals_path(@project) : sensei_proposals_path)
+      end
+      format.json do
+        render :json => { :operation => operation, :done => done,
+                          :failed => failures.map { |id, message| { :id => id, :error => message } } },
+               :status => failures.any? && done.empty? ? :unprocessable_entity : :ok
+      end
+    end
+  end
 
   def find_project_from_params
     if params[:project_id].present?
@@ -134,7 +205,14 @@ class SenseiProposalsController < ApplicationController
         redirect_to sensei_proposal_path(@proposal)
       end
       format.json do
-        status = error.is_a?(RedmineSensei::Applier::StaleError) ? :conflict : :unprocessable_entity
+        status =
+          if error.is_a?(RedmineSensei::Applier::StaleError)
+            :conflict
+          elsif error.is_a?(RedmineSensei::Applier::DryRunError)
+            :forbidden
+          else
+            :unprocessable_entity
+          end
         render :json => { :errors => [error.message] }, :status => status
       end
     end

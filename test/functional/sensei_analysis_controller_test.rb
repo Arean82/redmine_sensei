@@ -3,6 +3,8 @@
 require File.expand_path('../../test_helper', __FILE__)
 
 class SenseiAnalysisControllerTest < ActionController::TestCase
+  include ActiveJob::TestHelper
+
   def setup
     @previous_rest_api = Setting.rest_api_enabled?
     Setting.rest_api_enabled = '1'
@@ -42,6 +44,28 @@ class SenseiAnalysisControllerTest < ActionController::TestCase
 
     assert_response :unprocessable_entity
     assert_includes @response.body, 'no enabled Sensei rule'
+  end
+
+  def test_async_enqueues_the_job_with_the_manual_event
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '1' }
+    SenseiRule.create!(:name => 'Triage', :trigger_event => 'issue_created',
+                       :instruction => 'x', :allowed_fields => %w[priority_id],
+                       :project_id => @project.id)
+    previous = ActiveJob::Base.queue_adapter
+    ActiveJob::Base.queue_adapter = :test
+    clear_enqueued_jobs
+
+    assert_enqueued_with(:job => RedmineSensei::AnalyzeIssueJob,
+                         :args => [@issue.id, 'manual']) do
+      post :create, :params => { :project_id => @project.id, :issue_id => @issue.id,
+                                 :async => '1', :key => User.find(1).api_key }, :format => :json
+    end
+
+    assert_response :accepted
+    assert_equal true, JSON.parse(@response.body)['queued']
+  ensure
+    ActiveJob::Base.queue_adapter = previous
+    clear_enqueued_jobs
   end
 
   def test_html_request_redirects_to_the_issue

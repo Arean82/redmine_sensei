@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module RedmineSensei
-  VERSION = '1.0.0'
+  VERSION = '1.4.1'
 
   # Rails' thread-local store is per-thread and reset per test, unlike a class
   # variable, so a failed run can never leave the suppression flag stuck on for
@@ -16,6 +16,11 @@ module RedmineSensei
   # either free text or an id already validated against the project.
   AUTO_APPLYABLE_FIELDS = %w[description priority_id assigned_to_id].freeze
 
+  # Prefix for issue custom fields, matching Redmine's own parameter naming:
+  # "cf_7" is the custom field with id 7. A rule can only allow a custom field
+  # that exists, so a typo is dropped instead of becoming an unreachable field.
+  CUSTOM_FIELD_PREFIX = 'cf_'
+
   # Every setting the plugin reads, with the value used when it is missing.
   # Merged into what Redmine returns, so an installation upgraded from an older
   # version never sees a nil for a setting that did not exist yet.
@@ -28,10 +33,20 @@ module RedmineSensei
     'request_timeout' => '60',
     'max_pending_proposals' => '3',
     'retention_days' => '90',
+    'max_prompt_journals' => '5',
     'last_pruned_at' => '',
     'dry_run' => '0',
-    'system_instructions' => ''
+    'system_instructions' => '',
+    'daily_call_limit' => '0',
+    'daily_token_limit' => '0',
+    'scheduled_batch_limit' => '50'
   }.freeze
+
+  # Reasons an analysis can be started outside an issue save. They are not rule
+  # triggers: a manual or scheduled run applies every enabled rule of the
+  # project, whatever its trigger_event is. Without this distinction those runs
+  # matched no rule at all, because for_event builds "issue_<event>".
+  MANUAL_EVENTS = %w[manual scheduled].freeze
 
   # Lets an operator keep the key out of the database entirely.
   API_KEY_ENV = 'REDMINE_SENSEI_API_KEY'
@@ -50,6 +65,69 @@ module RedmineSensei
       settings['enabled'].to_s == '1'
     end
 
+    def manual_event?(event)
+      MANUAL_EVENTS.include?(event.to_s)
+    end
+
+    def custom_field_field?(field)
+      field.to_s.start_with?(CUSTOM_FIELD_PREFIX)
+    end
+
+    def custom_field_id(field)
+      return nil unless custom_field_field?(field)
+
+      Integer(field.to_s.delete_prefix(CUSTOM_FIELD_PREFIX), 10)
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    def custom_field_for(field)
+      id = custom_field_id(field)
+      return nil if id.nil?
+
+      IssueCustomField.find_by(:id => id)
+    end
+
+    # A base field, or an issue custom field that exists.
+    def valid_field?(field, custom_field_ids: nil)
+      name = field.to_s
+      return FIELDS.include?(name) unless custom_field_field?(name)
+
+      ids = custom_field_ids || IssueCustomField.pluck(:id)
+      ids.include?(custom_field_id(name))
+    end
+
+    # Everything a rule may choose from: the base fields plus the issue custom
+    # fields, ordered so the form is stable between requests.
+    def allowed_field_choices
+      FIELDS + IssueCustomField.order(:id).map { |field| "#{CUSTOM_FIELD_PREFIX}#{field.id}" }
+    end
+
+    def field_label(field)
+      if custom_field_field?(field)
+        field_record = custom_field_for(field)
+        return field_record.name if field_record
+
+        return "#{field} (missing)"
+      end
+
+      label(field)
+    end
+
+    # Upper bound on issues analysed by one scheduled sweep, so a cron entry
+    # cannot turn into an unbounded run.
+    def scheduled_batch_limit(source = settings)
+      positive_integer(source['scheduled_batch_limit'], 50)
+    end
+
+    def daily_call_limit(source = settings)
+      non_negative_integer(source['daily_call_limit'])
+    end
+
+    def daily_token_limit(source = settings)
+      non_negative_integer(source['daily_token_limit'])
+    end
+
     def dry_run?
       settings['dry_run'].to_s == '1'
     end
@@ -58,12 +136,23 @@ module RedmineSensei
       settings['system_instructions'].to_s.strip
     end
 
+    # Extra prompt sections contributed by other plugins. Each provider is a
+    # block receiving (issue, rule) and returning text; see docs/ARCHITECTURE.md.
     def context_providers
       @context_providers ||= {}
     end
 
     def register_context_provider(name, &block)
-      context_providers[name.to_sym] = block if block_given?
+      return unless block_given?
+
+      context_providers[name.to_sym] = block
+    end
+
+    # Called by Redmine's to_prepare block on every reload in development: a
+    # block captured before the reload may refer to constants that were replaced,
+    # so the registry is rebuilt from scratch by the plugins that re-register.
+    def reset_context_providers!
+      @context_providers = {}
     end
 
     # The environment wins over the stored value, so a deployment can inject the
@@ -90,6 +179,12 @@ module RedmineSensei
       positive_integer(source['retention_days'], 90)
     end
 
+    # How many recent comments go into the prompt. Capped so a busy issue cannot
+    # turn one analysis into a large, expensive request.
+    def max_prompt_journals(source = settings)
+      positive_integer(source['max_prompt_journals'], 5)
+    end
+
     def temperature(source = settings)
       value = Float(source['temperature'].to_s.strip)
       value.clamp(0.0, 2.0)
@@ -106,6 +201,15 @@ module RedmineSensei
       Time.zone.parse(raw)
     rescue ArgumentError
       nil
+    end
+
+    # Multi-value custom fields come back as arrays whose order is not stable, so
+    # two equal sets must compare equal.
+    def comparable_value(value)
+      return nil if value.nil?
+      return value.map(&:to_s).sort if value.is_a?(Array)
+
+      value.to_s
     end
 
     def label(field)
@@ -127,6 +231,14 @@ module RedmineSensei
     end
 
     private
+
+    # 0 is a meaningful value here ("no limit"), so it is allowed through.
+    def non_negative_integer(raw)
+      value = Integer(raw.to_s.strip, 10)
+      value.negative? ? 0 : value
+    rescue ArgumentError, TypeError
+      0
+    end
 
     def positive_integer(raw, fallback)
       value = Integer(raw.to_s.strip, 10)

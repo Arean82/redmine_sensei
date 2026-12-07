@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 class SenseiRule < ActiveRecord::Base
-  EVENTS = %w[issue_created issue_updated].freeze
+  # issue_created / issue_updated fire from the save hooks; issue_scheduled is
+  # swept by ScheduledSweepJob on issues that have not moved.
+  EVENTS = %w[issue_created issue_updated issue_scheduled].freeze
 
   belongs_to :project, :optional => true
   belongs_to :author, :class_name => 'User', :optional => true
@@ -10,6 +12,10 @@ class SenseiRule < ActiveRecord::Base
   has_many :runs, :class_name => 'SenseiRun', :foreign_key => :rule_id, :dependent => :destroy
 
   validates :name, :presence => true, :length => { :maximum => 255 }
+  validates :daily_call_limit, :daily_token_limit,
+            :numericality => { :only_integer => true, :greater_than_or_equal_to => 0 }
+  validates :stale_days, :cooldown_days,
+            :numericality => { :only_integer => true, :greater_than => 0 }
   validates :trigger_event, :presence => true, :inclusion => { :in => EVENTS }
   validates :instruction, :presence => true
   validate :must_allow_at_least_one_field
@@ -18,7 +24,12 @@ class SenseiRule < ActiveRecord::Base
   # Callers pass :created or :updated, the two things a save can be; the stored
   # event name adds the "issue_" prefix once, here, so the strings in the
   # database and the strings in the hook cannot drift apart.
-  scope :for_event, ->(event) { where(:trigger_event => "issue_#{event}") }
+  #
+  # A manual or scheduled run is not a trigger: it applies every rule, so the
+  # scope is deliberately unfiltered for those two reasons.
+  scope :for_event, ->(event) {
+    RedmineSensei.manual_event?(event) ? all : where(:trigger_event => "issue_#{event}")
+  }
   scope :for_project, ->(project) { where(:project_id => [nil, project&.id].uniq) }
 
   def allowed_fields
@@ -29,18 +40,36 @@ class SenseiRule < ActiveRecord::Base
     runs.order(:id => :desc).first
   end
 
+  # Filters against the fields that can actually be written: the base fields and
+  # issue custom fields that still exist. Anything else is discarded, so a stale
+  # id in the form cannot resurrect a deleted custom field.
   def allowed_fields=(value)
-    list = Array(value).map(&:to_s) & RedmineSensei::FIELDS
+    list = Array(value).map(&:to_s).select { |field| RedmineSensei.valid_field?(field) }
     self[:allowed_fields] = list.to_json
   end
 
-  # event is :created or :updated, decided by the hook that saw the save. It is
-  # passed in rather than inferred, because a rule is evaluated later by a job
-  # that loads the issue fresh and cannot know how it was saved.
+  def scheduled?
+    trigger_event == 'issue_scheduled'
+  end
+
+  # Last time this rule produced a proposal on the issue, used for the cooldown.
+  def last_proposed_at(issue)
+    proposals.where(:issue_id => issue.id).maximum(:created_at)
+  end
+
+  def custom_fields
+    allowed_fields.filter_map { |field| RedmineSensei.custom_field_for(field) }
+  end
+
+  # event is :created or :updated, decided by the hook that saw the save, or
+  # :manual/:scheduled for a run somebody asked for. It is passed in rather than
+  # inferred, because a rule is evaluated later by a job that loads the issue
+  # fresh and cannot know how it was saved.
   def applies_to?(issue, event)
     return false unless enabled?
     return false unless issue && issue.project
     return false if project_id && project_id != issue.project_id
+    return true if RedmineSensei.manual_event?(event)
 
     trigger_event == "issue_#{event}"
   end

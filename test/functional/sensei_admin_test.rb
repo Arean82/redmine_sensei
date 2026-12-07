@@ -30,6 +30,9 @@ class SenseiAdminTest < ActionController::TestCase
     assert_select 'a[data-method="post"][href="/sensei_maintenance/prune"]', :text => I18n.t(:button_sensei_prune)
     assert_select 'span.sensei-last-pruned', :text => I18n.t(:label_sensei_never_pruned)
     assert_select 'input[type="hidden"][name="settings[last_pruned_at]"]'
+    # button_to here would nest a form and submit the settings form instead.
+    assert_select 'form form', 0
+    assert_select 'a[href="/sensei_maintenance/prune"][data-method="post"]', 1
   end
 
   def test_settings_page_shows_the_last_prune_time
@@ -40,6 +43,26 @@ class SenseiAdminTest < ActionController::TestCase
 
     assert_response :success
     assert_select 'span.sensei-last-pruned', :text => /2026/
+  end
+
+  def test_the_plugin_version_matches_the_changelog
+    latest = File.read(File.expand_path('../../CHANGELOG.md', __dir__))
+                 .scan(/^## \[(\d+\.\d+\.\d+)\]/).flatten.first
+
+    assert_not_nil latest, 'the changelog has no released version heading'
+    assert_equal latest, RedmineSensei::VERSION,
+                 'RedmineSensei::VERSION and the newest CHANGELOG entry disagree'
+    assert_includes File.read(File.expand_path('../../README.md', __dir__)),
+                    "Version #{RedmineSensei::VERSION}"
+  end
+
+  def test_advanced_settings_fields_are_rendered
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'input[name="settings[dry_run]"]'
+    assert_select 'textarea[name="settings[system_instructions]"]'
+    assert_select 'input[name="settings[max_prompt_journals]"]'
   end
 
   def test_model_field_offers_the_cached_list
@@ -137,6 +160,34 @@ class SenseiRulesControllerTest < ActionController::TestCase
     assert_difference 'SenseiRule.count', -1 do
       delete :destroy, :params => { :id => rule.id }
     end
+  end
+
+  def test_rules_page_summarises_rejection_reasons
+    issue = Issue.find(1)
+    rule = SenseiRule.create!(:name => 'Triage', :trigger_event => 'issue_updated',
+                              :instruction => 'x', :allowed_fields => %w[priority_id])
+    SenseiProposal.create!(:rule => rule, :issue => issue, :project_id => issue.project_id,
+                           :status => 'rejected', :rejection_reason => 'hallucinated',
+                           :changes => {}, :baseline => {})
+
+    get :index
+
+    assert_response :success
+    assert_includes @response.body, I18n.t('sensei.rejection.hallucinated')
+  end
+
+  def test_rules_page_offers_the_sweep_action
+    get :index
+    assert_select 'a[href="/sensei_maintenance/triage"][data-method="post"]'
+  end
+
+  def test_rule_form_offers_the_scheduled_trigger_and_windows
+    get :new
+
+    assert_response :success
+    assert_includes @response.body, 'issue_scheduled'
+    assert_select 'input[name="sensei_rule[stale_days]"]'
+    assert_select 'input[name="sensei_rule[cooldown_days]"]'
   end
 
   def test_anonymous_is_redirected

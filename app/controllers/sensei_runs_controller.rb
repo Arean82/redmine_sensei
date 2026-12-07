@@ -6,6 +6,9 @@
 class SenseiRunsController < ApplicationController
   layout 'admin'
 
+  # The view renders field labels, which live in the proposals helper.
+  helper :sensei_proposals
+
   before_action :require_admin
 
   def index

@@ -115,6 +115,43 @@ class SenseiPolicyTest < ActiveSupport::TestCase
     assert_equal 'tracker_id', result.errors.first[:field]
   end
 
+  def custom_field_rule
+    SenseiRule.new(:name => 'CF', :trigger_event => 'issue_updated',
+                   :instruction => 'x', :allowed_fields => ["cf_1", "cf_6"])
+  end
+
+  def test_accepts_a_valid_custom_field_value
+    result = RedmineSensei::Policy.new(@issue, custom_field_rule).filter('cf_1' => 'MySQL')
+
+    assert_equal({ 'cf_1' => 'MySQL' }, result.accepted)
+    assert result.errors.empty?
+  end
+
+  def test_rejects_a_custom_field_value_that_is_not_in_its_list
+    result = RedmineSensei::Policy.new(@issue, custom_field_rule).filter('cf_1' => 'NotARealDatabase')
+
+    assert_equal({}, result.accepted)
+    assert_equal 'cf_1', result.errors.first[:field]
+  end
+
+  def test_rejects_a_custom_field_id_that_does_not_exist
+    rule = SenseiRule.new(:name => 'CF', :trigger_event => 'issue_updated',
+                          :instruction => 'x', :allowed_fields => %w[priority_id])
+    rule[:allowed_fields] = ['cf_99999'].to_json
+
+    result = RedmineSensei::Policy.new(@issue, rule).filter('cf_99999' => 'x')
+
+    assert_equal({}, result.accepted)
+    assert result.rejected.key?('cf_99999'), 'a field that is not allowed is rejected, not errored'
+  end
+
+  def test_rejects_a_float_custom_field_that_is_not_a_number
+    result = RedmineSensei::Policy.new(@issue, custom_field_rule).filter('cf_6' => 'abc')
+
+    assert_equal({}, result.accepted)
+    assert_equal 'cf_6', result.errors.first[:field]
+  end
+
   def test_baseline_captures_current_values
     baseline = @policy.baseline(%w[priority_id subject])
     assert_equal @issue.priority_id, baseline['priority_id']

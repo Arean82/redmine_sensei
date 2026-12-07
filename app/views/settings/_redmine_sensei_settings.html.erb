@@ -61,6 +61,37 @@
   </p>
 
   <p>
+    <label for="settings_max_prompt_journals"><%= l(:label_sensei_max_prompt_journals) %></label>
+    <%= text_field_tag 'settings[max_prompt_journals]', settings['max_prompt_journals'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_max_prompt_journals_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_system_instructions"><%= l(:label_sensei_system_instructions) %></label>
+    <%= text_area_tag 'settings[system_instructions]', settings['system_instructions'],
+                      :rows => 5, :cols => 70 %>
+    <em class="info"><%= l(:label_sensei_system_instructions_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_dry_run"><%= l(:label_sensei_dry_run) %></label>
+    <%= check_box_tag 'settings[dry_run]', '1', settings['dry_run'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_dry_run_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_daily_call_limit"><%= l(:label_sensei_daily_call_limit) %></label>
+    <%= text_field_tag 'settings[daily_call_limit]', settings['daily_call_limit'], :size => 6 %>
+    <em class="info"><%= l(:label_sensei_budget_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_daily_token_limit"><%= l(:label_sensei_daily_token_limit) %></label>
+    <%= text_field_tag 'settings[daily_token_limit]', settings['daily_token_limit'], :size => 10 %>
+    <em class="info"><%= l(:label_sensei_budget_token_info) %></em>
+  </p>
+
+  <p>
     <label for="settings_retention_days"><%= l(:label_sensei_retention_days) %></label>
     <%= text_field_tag 'settings[retention_days]', settings['retention_days'], :size => 5 %>
     <em class="info"><%= l(:label_sensei_retention_days_info) %></em>
@@ -73,10 +104,13 @@
     <% else %>
       <span class="sensei-last-pruned"><%= l(:label_sensei_never_pruned) %></span>
     <% end %>
-    <%= button_to l(:button_sensei_prune), sensei_prune_path,
-                  :method => :post,
-                  :data => { :confirm => l(:confirm_sensei_prune) },
-                  :class => 'button' %>
+    <%# A link, not button_to: this partial renders inside Redmine's settings
+        form, and button_to would nest a form inside it. Browsers drop the inner
+        form and submit the settings form instead, so the prune never ran. %>
+    <%= link_to l(:button_sensei_prune), sensei_prune_path,
+                :method => :post,
+                :data => { :confirm => l(:confirm_sensei_prune) },
+                :class => 'button' %>
     <%# Carried through the settings form so saving the page does not erase it. %>
     <%= hidden_field_tag 'settings[last_pruned_at]', settings['last_pruned_at'] %>
     <em class="info"><%= l(:label_sensei_prune_info) %></em>

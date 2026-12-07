@@ -5,12 +5,31 @@
 ```sh
 cd /path/to/redmine
 git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei   # or copy the directory
-bundle install
-bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
 ```
 
-Restart the application. The plugin adds no gem dependencies, so `bundle
-install` only matters if the host Gemfile resolves plugin Gemfiles.
+Restart the application and the job worker. The plugin adds no gem dependencies,
+so `bundle install` only matters if the host bundle was never installed.
+
+Run the migration once per environment in use:
+
+```sh
+RAILS_ENV=production  bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
+RAILS_ENV=development bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
+```
+
+Verify:
+
+```sh
+RAILS_ENV=production bin/rails runner \
+  'puts RedmineSensei::VERSION; puts (SenseiRule.column_names & %w[daily_call_limit daily_token_limit stale_days cooldown_days]).inspect'
+```
+
+A development run needs the `listen` gem, which Redmine keeps in its
+`development` group. If the bundle was installed with
+`BUNDLE_WITHOUT=development:test`, `RAILS_ENV=development` aborts with
+`Gem::LoadError: listen is not part of the bundle`; install that group
+(`bundle config set --local without test && bundle install`) or skip the
+development line.
 
 ## Configure
 
@@ -32,7 +51,7 @@ saving the endpoint and key. The list comes from `GET {endpoint}/models`, is
 cached for an hour, and is only a suggestion — any model name can be typed.
 
 ```sh
-bundle exec rake redmine_sensei:models RAILS_ENV=production
+RAILS_ENV=production bin/bundle exec rake redmine_sensei:models
 ```
 
 Then create at least one rule (**Administration → Sensei rules**), enable the
@@ -51,6 +70,20 @@ standard install). Requirements:
 To run without a queue, switch the adapter to `:inline` for the host
 application. That makes every issue save wait for the provider.
 
+## Scheduled analysis
+
+A rule whose trigger is `issue_scheduled` is swept by `ScheduledSweepJob`:
+issues in its project that have not been updated for `stale_days`, skipping any
+issue the rule touched in the last `cooldown_days`. Schedule the sweep from cron:
+
+```cron
+30 6 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage
+```
+
+`LIMIT` caps analyses per sweep; without it, `scheduled_batch_limit` (default 50)
+applies. The **Run scheduled sweep now** button on the rules page queues the same
+job, which is enough to prove the pipeline before adding cron.
+
 ## Retention
 
 Two ways to run the same job:
@@ -61,8 +94,8 @@ Two ways to run the same job:
 - `rake redmine_sensei:prune` for cron, where there is no browser.
 
 ```sh
-bundle exec rake redmine_sensei:prune       RAILS_ENV=production
-bundle exec rake redmine_sensei:stats       RAILS_ENV=production
+RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune
+RAILS_ENV=production bin/bundle exec rake redmine_sensei:stats
 ```
 
 `prune` deletes runs and never-applied proposals (rejected, stale) older than
@@ -70,7 +103,7 @@ the retention setting, with their audit rows. Applied proposals are never
 deleted. Schedule it daily:
 
 ```cron
-15 3 * * * cd /path/to/redmine && bundle exec rake redmine_sensei:prune RAILS_ENV=production
+15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune
 ```
 
 ## Monitoring
@@ -91,15 +124,31 @@ Log lines are prefixed with `redmine_sensei:`.
 | 401/403 from the provider | Wrong key, wrong endpoint path, or model not enabled for the account. |
 | Runs show `skipped` | Pending limit reached, or the model proposed nothing that survived `Policy`. The reason is in the run's error message. |
 | Proposals exist but nobody sees them | Role lacks `view_sensei_proposals`, or the module is off. |
+| Sweep does nothing | No rule has the `issue_scheduled` trigger, the issues are newer than `stale_days`, or they are inside the cooldown. |
+| Runs show `skipped` with "duplicate of proposal" | The same rule already proposed the same values; approve or reject that proposal first. |
+| Runs show `skipped` with "daily call limit reached" | The day's allowance is spent. Raise the rule or plugin limit, or wait for the day to roll over. |
 | Detect models fails | The provider has no `/models` endpoint (Azure, some compat layers). Type the model name; the chat call is unaffected. |
 | Approve says the issue changed | The proposal is stale; reject it and let a new one be generated. |
+| Approve says "dry run is enabled" | Turn off **Dry run** in the plugin settings. Proposals can still be rejected while it is on. |
+| A proposal cannot be rejected | Only a `pending` proposal can be rejected; `applied` ones are reverted instead. |
 | Nothing happens on issue create | The issue was created by a process that skips callbacks, or the queue has no worker. |
+
+## Translations
+
+All UI strings live in `config/locales/en.yml` and are read through Redmine's
+`l()` helper, so a translation is a new file in that directory (Redmine loads
+every `config/locales/*.yml` from a plugin). Redmine's own keys such as
+`field_issue` are reused rather than copied.
+
+The test suite enforces the file: it must parse, it must not define a key twice,
+and every literal key used in the code must be defined.
 
 ## Upgrade
 
 ```sh
-cd /path/to/redmine && git -C plugins/redmine_sensei pull
-bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
+cd /path/to/redmine
+git -C plugins/redmine_sensei pull
+RAILS_ENV=production bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
 ```
 
 Restart. New settings appear with their defaults without touching the stored
@@ -108,7 +157,8 @@ values.
 ## Uninstall
 
 ```sh
-bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0 RAILS_ENV=production
+cd /path/to/redmine
+RAILS_ENV=production bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0
 rm -rf plugins/redmine_sensei
 ```
 

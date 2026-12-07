@@ -86,6 +86,21 @@ class SenseiProposalsApiTest < ActionController::TestCase
     assert_equal original, @issue.reload.priority_id
   end
 
+  def test_approve_returns_forbidden_in_dry_run
+    Setting['plugin_redmine_sensei'] = { 'dry_run' => '1' }
+    Setting.clear_cache
+    original = @issue.priority_id
+
+    post :approve, :params => { :id => @proposal.id, :key => api_key }, :format => :json
+
+    assert_response :forbidden
+    assert_includes JSON.parse(@response.body)['errors'].first, 'dry run'
+    assert_equal original, @issue.reload.priority_id
+  ensure
+    Setting['plugin_redmine_sensei'] = {}
+    Setting.clear_cache
+  end
+
   def test_requires_a_key
     @request.headers['X-Redmine-API-Key'] = nil
     get :index, :format => :json

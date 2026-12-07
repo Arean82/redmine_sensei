@@ -32,6 +32,35 @@
       <em class="info"><%= l(:label_sensei_allowed_fields_info) %></em>
     </p>
 
+    <% custom_fields = IssueCustomField.order(:id).to_a %>
+    <% if custom_fields.any? %>
+      <p>
+        <label><%= l(:label_sensei_allowed_custom_fields) %></label>
+        <% custom_fields.each do |custom_field| %>
+          <% name = "#{RedmineSensei::CUSTOM_FIELD_PREFIX}#{custom_field.id}" %>
+          <label class="floating">
+            <%= check_box_tag 'sensei_rule[allowed_fields][]', name,
+                              rule.allowed_fields.include?(name), :id => "sensei_rule_allowed_fields_#{name}" %>
+            <%= custom_field.name %>
+            <span class="sensei-custom-field-format">(<%= custom_field.field_format %>)</span>
+          </label>
+        <% end %>
+        <em class="info"><%= l(:label_sensei_allowed_custom_fields_info) %></em>
+      </p>
+    <% end %>
+
+    <p>
+      <label for="sensei_rule_stale_days"><%= l(:label_sensei_stale_days) %></label>
+      <%= f.number_field :stale_days, :size => 5, :min => 1, :step => 1 %>
+      <em class="info"><%= l(:label_sensei_stale_days_info) %></em>
+    </p>
+
+    <p>
+      <label for="sensei_rule_cooldown_days"><%= l(:label_sensei_cooldown_days) %></label>
+      <%= f.number_field :cooldown_days, :size => 5, :min => 1, :step => 1 %>
+      <em class="info"><%= l(:label_sensei_cooldown_days_info) %></em>
+    </p>
+
     <p>
       <%= f.text_area :instruction, :rows => 6, :cols => 80, :required => true %>
       <em class="info"><%= l(:label_sensei_instruction_info) %></em>
@@ -41,6 +70,17 @@
       <%= f.check_box :enabled %>
       <%= f.check_box :auto_apply %>
       <em class="info"><%= l(:label_sensei_auto_apply_info) %></em>
+    </p>
+
+    <p>
+      <label for="sensei_rule_daily_call_limit"><%= l(:label_sensei_daily_call_limit) %></label>
+      <%= f.number_field :daily_call_limit, :size => 6, :min => 0, :step => 1 %>
+      <em class="info"><%= l(:label_sensei_rule_budget_info) %></em>
+    </p>
+
+    <p>
+      <label for="sensei_rule_daily_token_limit"><%= l(:label_sensei_daily_token_limit) %></label>
+      <%= f.number_field :daily_token_limit, :size => 10, :min => 0, :step => 1 %>
     </p>
   </div>
 

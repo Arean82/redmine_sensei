@@ -123,6 +123,136 @@ class SenseiAnalyzerTest < ActiveSupport::TestCase
     assert_not_equal status_id, @issue.reload.status_id
   end
 
+  def test_a_private_issue_subject_is_not_sent_to_the_provider
+    Issue.create!(:project_id => @issue.project_id, :tracker_id => @issue.tracker_id,
+                  :status_id => @issue.status_id, :priority_id => @issue.priority_id,
+                  :subject => 'CONFIDENTIAL-SUBJECT', :description => 'x',
+                  :author_id => @issue.author_id, :is_private => true)
+
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    prompt = client.calls.first.last[:content]
+
+    assert_not_includes prompt, 'CONFIDENTIAL-SUBJECT'
+  end
+
+  def test_a_private_note_is_not_sent_to_the_provider
+    Journal.create!(:journalized => @issue, :user_id => @issue.author_id,
+                    :notes => 'CONFIDENTIAL-NOTE', :private_notes => true)
+
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    prompt = client.calls.first.last[:content]
+
+    assert_not_includes prompt, 'CONFIDENTIAL-NOTE'
+  end
+
+  def test_a_public_note_is_sent_to_the_provider
+    Journal.create!(:journalized => @issue, :user_id => @issue.author_id,
+                    :notes => 'ordinary comment')
+
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    prompt = client.calls.first.last[:content]
+
+    assert_includes prompt, 'ordinary comment'
+  end
+
+  def test_recent_comments_respect_the_max_prompt_journals_setting
+    Setting['plugin_redmine_sensei'] = { 'max_prompt_journals' => '1' }
+    Setting.clear_cache
+    Journal.create!(:journalized => @issue, :user_id => @issue.author_id, :notes => 'OLDER-COMMENT')
+    Journal.create!(:journalized => @issue, :user_id => @issue.author_id, :notes => 'NEWER-COMMENT')
+
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    prompt = client.calls.first.last[:content]
+
+    assert_includes prompt, 'NEWER-COMMENT'
+    assert_not_includes prompt, 'OLDER-COMMENT'
+  end
+
+  def test_a_context_provider_adds_a_section_to_the_prompt
+    RedmineSensei.register_context_provider(:test_extra) { |_issue, _rule| 'EXTRA-CONTEXT' }
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    assert_includes client.calls.first.last[:content], 'EXTRA-CONTEXT'
+  ensure
+    RedmineSensei.reset_context_providers!
+  end
+
+  def test_a_failing_context_provider_does_not_break_the_analysis
+    RedmineSensei.register_context_provider(:broken) { |_issue, _rule| raise 'boom' }
+    RedmineSensei.register_context_provider(:working) { |_issue, _rule| 'STILL-THERE' }
+
+    proposal, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    assert proposal, 'the analysis must still produce a proposal'
+    assert_includes client.calls.first.last[:content], 'STILL-THERE'
+  ensure
+    RedmineSensei.reset_context_providers!
+  end
+
+  def test_reset_clears_the_registry
+    RedmineSensei.register_context_provider(:temp) { 'x' }
+    assert RedmineSensei.context_providers.any?
+
+    RedmineSensei.reset_context_providers!
+
+    assert_empty RedmineSensei.context_providers
+  end
+
+  def test_skips_when_the_daily_budget_is_spent
+    @rule.update!(:daily_call_limit => 1)
+    SenseiRun.create!(:rule => @rule, :issue => @issue, :status => 'succeeded')
+
+    proposal, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    assert_nil proposal
+    assert_empty client.calls, 'the provider must not be called'
+    last_run = SenseiRun.order(:id => :desc).first
+    assert_equal 'skipped', last_run.status
+    assert_includes last_run.error_message, 'call limit'
+  end
+
+  def test_sends_the_current_custom_field_values_and_their_possible_values
+    @rule.update!(:allowed_fields => %w[cf_1])
+
+    _, client = analyze('{"changes": {"cf_1": "MySQL"}, "rationale": "x"}')
+    prompt = client.calls.first.last[:content]
+
+    assert_includes prompt, 'Database'
+    assert_includes prompt, 'MySQL'
+  end
+
+  def test_does_not_create_a_second_identical_pending_proposal
+    analyze('{"changes": {"priority_id": 5}, "rationale": "first"}')
+    proposal, = analyze('{"changes": {"priority_id": 5}, "rationale": "same again"}')
+
+    assert_nil proposal
+    assert_equal 1, SenseiProposal.where(:issue_id => @issue.id, :rule_id => @rule.id).count
+    last_run = SenseiRun.order(:id => :desc).first
+    assert_equal 'skipped', last_run.status
+    assert_includes last_run.error_message, 'duplicate'
+    assert last_run.details['duplicate_of'].present?
+  end
+
+  def test_creates_a_proposal_when_the_values_differ_from_the_pending_one
+    analyze('{"changes": {"priority_id": 5}, "rationale": "first"}')
+    proposal, = analyze('{"changes": {"priority_id": 6}, "rationale": "different"}')
+
+    assert proposal
+    assert_equal 2, SenseiProposal.where(:issue_id => @issue.id, :rule_id => @rule.id).count
+  end
+
+  def test_records_per_field_decisions_on_the_run
+    rule = @rule
+    rule.update!(:allowed_fields => %w[priority_id status_id])
+    analyze('{"changes": {"priority_id": 99999, "tracker_id": 2}, "rationale": "x"}')
+
+    run = SenseiRun.order(:id => :desc).first
+    rows = run.decision_rows
+
+    assert rows.any? { |field, kind, _| field == 'priority_id' && kind == 'refused' }
+    assert rows.any? { |field, kind, _| field == 'tracker_id' && kind == 'dropped' }
+  end
+
   def test_sends_reference_lists_for_allowed_fields
     _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
     prompt = client.calls.first.last[:content]

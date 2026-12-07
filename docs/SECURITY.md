@@ -62,14 +62,33 @@ is not visible to you.
 
 ## Outbound data
 
-An analysis sends the issue subject, description, tracker, status, priority,
-assignee, the rule instruction, and up to 100 reference labels (priority,
-tracker, status and assignee names) to the configured endpoint. Nothing else is
-sent: no journals, no attachments, no other issues, no user records beyond names
-of assignable principals.
+An analysis sends the following to the configured endpoint:
 
-If that is not acceptable for a project, do not enable the Sensei module there,
-or point the endpoint at a self-hosted model.
+| Sent | Detail |
+| --- | --- |
+| The issue | Subject, description, tracker, status, priority, assignee |
+| The rule | Its instruction, plus any plugin-wide additional system instructions |
+| Reference lists | Up to 100 labels for the ids the rule may write (priority, tracker, status, assignee names) |
+| Recent comments | Up to `max_prompt_journals` (default 5) of the issue's most recent comments, notes only |
+| Attachments | File **names** of up to 10 attachments — never their contents |
+| Other issues | Id and subject of up to 5 other open issues in the same project, for duplicate detection |
+| Context providers | Anything a registered provider adds (none ship with the plugin) |
+
+Not sent: user records beyond those reference names, attachments contents,
+journals of other issues, private data the acting identity cannot see.
+
+### Whose visibility applies
+
+The prompt is built inside a background job, where `User.current` is anonymous.
+Visibility is therefore evaluated for the **rule's author**, falling back to the
+anonymous user. Comments use `Journal.visible`, other issues use
+`Issue.visible`, so a private issue or a private note that identity cannot read
+is never included. As a consequence: if a project has private issues whose
+subjects must not leave the server, set the rule's author to somebody who should
+legitimately see them — or do not enable the module there.
+
+If none of this is acceptable for a project, do not enable the Sensei module
+there, or point the endpoint at a self-hosted model.
 
 ## Denial of service and cost
 
@@ -77,10 +96,16 @@ or point the endpoint at a self-hosted model.
 - `max_pending_proposals` stops further analysis for an issue that already has
   proposals waiting.
 - Requests have a configurable timeout; 429/5xx get exactly one retry.
+- The prompt carries at most `max_prompt_journals` comments and 5 neighbouring
+  issues, so a busy issue cannot turn one analysis into a large request.
+- `response_format` is a hint: if a provider rejects it (Anthropic's
+  compatibility layer answers 400), the request is retried once without it.
 - `redmine_sensei:prune` bounds the diagnostic tables.
 
-There is no per-project budget or rate limiter in 1.0.0. Run Sensei against a
-provider account with its own quota, and watch `sensei_runs`.
+There are daily call and token budgets (`RedmineSensei::Budget`), plugin-wide and
+per rule, counted from `sensei_runs`. They are allowances per plugin or per rule,
+not per project or per user, so a per-project ceiling still belongs to the
+provider account.
 
 ## Reporting a vulnerability
 

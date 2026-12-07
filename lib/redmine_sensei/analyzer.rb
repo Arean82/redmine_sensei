@@ -7,6 +7,7 @@ module RedmineSensei
   # administrator can see what was sent and what came back without a log dive.
   class Analyzer
     MAX_REFERENCE_ENTRIES = 100
+    RECENT_ISSUE_LIMIT = 5
 
     attr_reader :rule, :issue, :client
 
@@ -21,6 +22,12 @@ module RedmineSensei
 
       if pending_limit_reached?
         run.update!(:status => 'skipped', :error_message => 'pending proposal limit reached for this issue')
+        return nil
+      end
+
+      budget = Budget.check(rule)
+      unless budget.allowed?
+        run.update!(:status => 'skipped', :error_message => budget.reason)
         return nil
       end
 
@@ -66,7 +73,19 @@ module RedmineSensei
 
       result = Policy.new(issue, rule).filter(parsed['changes'])
       if result.accepted.empty?
-        run.update!(:status => 'skipped', :error_message => rejection_summary(result))
+        run.update!(:status => 'skipped', :error_message => rejection_summary(result),
+                    :details => { :skipped => result.rejected, :errors => result.errors })
+        return nil
+      end
+
+      # The same rule proposing the same values again is noise: the reviewer
+      # already has it queued, and applying a second copy would duplicate the
+      # journal entry.
+      duplicate = duplicate_proposal(result.accepted)
+      if duplicate
+        run.update!(:status => 'skipped',
+                    :error_message => "duplicate of proposal ##{duplicate.id}",
+                    :details => { :duplicate_of => duplicate.id })
         return nil
       end
 
@@ -87,6 +106,12 @@ module RedmineSensei
                                                         :errors => result.errors })
       maybe_auto_apply(proposal)
       proposal
+    end
+
+    def duplicate_proposal(accepted)
+      SenseiProposal.pending.where(:issue_id => issue.id, :rule_id => rule.id).detect do |proposal|
+        proposal.changes == accepted
+      end
     end
 
     def maybe_auto_apply(proposal)
@@ -125,6 +150,7 @@ module RedmineSensei
 
         The object has exactly two keys:
           "changes": an object. Each key must be one of: #{rule.allowed_fields.join(', ')}.
+        Keys of the form cf_<id> are custom fields; use the value from the list given for that key.
           "rationale": a short sentence explaining the edit.
 
         Rules:
@@ -147,7 +173,13 @@ module RedmineSensei
       parts << "Subject: #{issue.subject}"
       parts << "Description:"
       parts << issue.description.to_s
-      recent_notes = issue.journals.where.not(:notes => [nil, '']).order(:created_on => :desc).limit(5).pluck(:notes)
+      custom_values = custom_field_values
+      if custom_values.any?
+        parts << ''
+        parts << "Custom fields:"
+        custom_values.each { |line| parts << line }
+      end
+      recent_notes = prompt_journals
       if recent_notes.any?
         parts << ''
         parts << "Recent comments:"
@@ -158,15 +190,22 @@ module RedmineSensei
         parts << "Attachments: #{issue.attachments.limit(10).pluck(:filename).join(', ')}"
       end
       if issue.project
-        recent_issues = issue.project.issues.open.where.not(:id => issue.id).order(:updated_on => :desc).limit(5).pluck(:id, :subject)
+        recent_issues = recent_open_issues
         if recent_issues.any?
           parts << ''
           parts << "Recent open issues in project (for duplicate check):"
           recent_issues.each { |id, subj| parts << "- ##{id}: #{subj}" }
         end
       end
-      RedmineSensei.context_providers.each_value do |provider|
-        extra_context = provider.call(issue, rule).to_s.strip
+      RedmineSensei.context_providers.each do |name, provider|
+        begin
+          extra_context = provider.call(issue, rule).to_s.strip
+        rescue StandardError => e
+          # One misbehaving contributor must not cost the analysis, and it must
+          # not silently disappear either.
+          Rails.logger.warn("redmine_sensei: context provider #{name} failed: #{e.class}: #{e.message}")
+          next
+        end
         parts << extra_context if extra_context.present?
       end
       parts << ''
@@ -177,12 +216,63 @@ module RedmineSensei
       parts.join("\n")
     end
 
+    # The prompt is built inside a job, where User.current is anonymous, so
+    # visibility is evaluated for the person who configured the rule: the
+    # automation speaks for whoever asked for it. Anything that person cannot
+    # see — a private issue, a private note — never reaches the provider.
+    def identity
+      @identity ||= rule.author || User.anonymous
+    end
+
+    def prompt_journals
+      issue.journals.visible(identity)
+           .where.not(:notes => [nil, ''])
+           .order(:created_on => :desc, :id => :desc)
+           .limit(RedmineSensei.max_prompt_journals)
+           .pluck(:notes)
+    end
+
+    def recent_open_issues
+      Issue.visible(identity)
+           .open
+           .where(:project_id => issue.project_id)
+           .where.not(:id => issue.id)
+           .order(:updated_on => :desc)
+           .limit(RECENT_ISSUE_LIMIT)
+           .pluck(:id, :subject)
+    end
+
+    # Only custom fields the rule may write, and only their current values: the
+    # model needs to know what it is changing, not everything on the issue.
+    def custom_field_values
+      rule.custom_fields.map do |custom_field|
+        value = issue.custom_field_value(custom_field.id)
+        rendered = value.is_a?(Array) ? value.join(', ') : value.to_s
+        "#{custom_field.name}: #{rendered.presence || '(empty)'}"
+      end
+    end
+
+    # Possible values for a list or enumeration custom field, so the model picks
+    # one that exists instead of inventing a label.
+    def custom_field_reference(field)
+      custom_field = RedmineSensei.custom_field_for(field)
+      return '' if custom_field.nil?
+
+      values = custom_field.possible_values
+      return '' if values.empty?
+
+      "#{field} (#{custom_field.name}): #{values.first(MAX_REFERENCE_ENTRIES).join(', ')}"
+    end
+
     def reference_lists
       blocks = []
       blocks << id_list('priority_id', priorities)
       blocks << id_list('tracker_id', issue.project ? issue.project.trackers.map(&:id) : [])
       blocks << id_list('status_id', IssueStatus.all.map(&:id))
       blocks << id_list('assigned_to_id', assignable_user_ids)
+      rule.allowed_fields.each do |field|
+        blocks << custom_field_reference(field) if RedmineSensei.custom_field_field?(field)
+      end
       blocks.reject(&:blank?).join("\n")
     end
 

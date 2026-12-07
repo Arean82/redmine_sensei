@@ -11,6 +11,7 @@ class SenseiRulesController < ApplicationController
     @pending_counts = SenseiProposal.pending.group(:rule_id).count
     @last_runs = SenseiRun.where(:rule_id => @rules.map(&:id)).order(:id)
                           .each_with_object({}) { |run, memo| memo[run.rule_id] = run }
+    @rejection_counts = SenseiProposal.rejection_reason_counts
   end
 
   def new
@@ -61,6 +62,7 @@ class SenseiRulesController < ApplicationController
   def rule_params
     permitted = params.require(:sensei_rule).permit(
       :name, :project_id, :trigger_event, :instruction, :enabled, :auto_apply,
+      :daily_call_limit, :daily_token_limit, :stale_days, :cooldown_days,
       :allowed_fields => []
     )
     permitted[:enabled] = permitted[:enabled].to_s == '1' if permitted.key?(:enabled)

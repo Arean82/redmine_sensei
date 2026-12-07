@@ -3,6 +3,8 @@
 require File.expand_path('../../test_helper', __FILE__)
 
 class SenseiMaintenanceControllerTest < ActionController::TestCase
+  include ActiveJob::TestHelper
+
   def setup
     @request.session[:user_id] = 1
     Setting['plugin_redmine_sensei'] = { 'retention_days' => '30' }
@@ -58,6 +60,39 @@ class SenseiMaintenanceControllerTest < ActionController::TestCase
 
     assert_equal 'keep-me', RedmineSensei.stored_settings['model']
     assert_equal '30', RedmineSensei.stored_settings['retention_days']
+  end
+
+  def test_sweep_queues_the_job
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '1' }
+    Setting.clear_cache
+    previous = ActiveJob::Base.queue_adapter
+    ActiveJob::Base.queue_adapter = :test
+    clear_enqueued_jobs
+
+    post :triage
+
+    assert_redirected_to sensei_rules_path
+    assert_enqueued_with(:job => RedmineSensei::ScheduledSweepJob)
+    assert_equal I18n.t(:notice_sensei_sweep_queued), flash[:notice]
+  ensure
+    ActiveJob::Base.queue_adapter = previous
+    clear_enqueued_jobs
+  end
+
+  def test_sweep_refuses_to_queue_when_disabled
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '0' }
+    Setting.clear_cache
+    previous = ActiveJob::Base.queue_adapter
+    ActiveJob::Base.queue_adapter = :test
+    clear_enqueued_jobs
+
+    post :triage
+
+    assert_no_enqueued_jobs
+    assert_equal I18n.t(:warning_sensei_disabled), flash[:warning]
+  ensure
+    ActiveJob::Base.queue_adapter = previous
+    clear_enqueued_jobs
   end
 
   def test_non_admin_is_forbidden

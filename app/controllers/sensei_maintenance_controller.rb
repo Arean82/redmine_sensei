@@ -17,6 +17,18 @@ class SenseiMaintenanceController < ApplicationController
     redirect_to plugin_settings_path('redmine_sensei')
   end
 
+  # Queues the same sweep cron runs: one job for every scheduled rule.
+  def triage
+    unless RedmineSensei.enabled?
+      flash[:warning] = l(:warning_sensei_disabled)
+      return redirect_to plugin_settings_path('redmine_sensei')
+    end
+
+    RedmineSensei::ScheduledSweepJob.perform_later
+    flash[:notice] = l(:notice_sensei_sweep_queued)
+    redirect_to sensei_rules_path
+  end
+
   private
 
   # Persisted in the settings hash rather than in the cache: "when did we last

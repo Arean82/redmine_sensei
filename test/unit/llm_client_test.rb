@@ -87,17 +87,37 @@ class SenseiLlmClientTest < ActiveSupport::TestCase
     assert_equal 2, @http.requests.size
   end
 
-  def test_does_not_retry_a_client_error
+  def test_sends_response_format_by_default
+    body = { 'choices' => [{ 'message' => { 'content' => 'ok' } }] }.to_json
+    client([response(Net::HTTPOK, 200, body)]).chat([{ :role => 'user', :content => 'hi' }])
+
+    assert_equal 'json_object', JSON.parse(@http.requests.first.body).dig('response_format', 'type')
+  end
+
+  def test_retries_without_response_format_when_the_provider_rejects_it
+    body = { 'choices' => [{ 'message' => { 'content' => 'after fallback' } }] }.to_json
+    result = client([response(Net::HTTPBadRequest, 400, 'response_format not supported'),
+                     response(Net::HTTPOK, 200, body)]).chat([{ :role => 'user', :content => 'hi' }])
+
+    assert_equal 'after fallback', result.content
+    assert_equal 2, @http.requests.size
+    assert JSON.parse(@http.requests.first.body).key?('response_format')
+    assert_not JSON.parse(@http.requests.last.body).key?('response_format')
+  end
+
+  def test_a_client_error_that_is_not_about_json_mode_still_raises
     assert_raises(RedmineSensei::LlmClient::ResponseError) do
-      client([response(Net::HTTPBadRequest, 400, 'bad request')])
+      client([response(Net::HTTPBadRequest, 400, 'model not found'),
+              response(Net::HTTPBadRequest, 400, 'model not found')])
         .chat([{ :role => 'user', :content => 'hi' }])
     end
-    assert_equal 1, @http.requests.size
+    assert_equal 2, @http.requests.size
   end
 
   def test_reports_the_provider_error_body
     error = assert_raises(RedmineSensei::LlmClient::ResponseError) do
-      client([response(Net::HTTPBadRequest, 400, 'model not found')])
+      client([response(Net::HTTPBadRequest, 400, 'model not found'),
+              response(Net::HTTPBadRequest, 400, 'model not found')])
         .chat([{ :role => 'user', :content => 'hi' }])
     end
     assert_includes error.message, '400'

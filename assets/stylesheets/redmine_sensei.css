@@ -52,3 +52,51 @@ table.sensei-changes td {
 .sensei-run-failed { background: #f2dede; color: #a94442; }
 .sensei-run-running { background: #d9edf7; color: #245269; }
 .sensei-run-skipped { background: #f5f5f5; color: #555; }
+
+.sensei-bulk-actions {
+  margin: .5em 0;
+}
+
+.sensei-bulk-actions em.info {
+  margin-left: .5em;
+}
+
+.sensei-custom-field-format {
+  color: #888;
+  font-size: .9em;
+}
+
+table.list td.checkbox,
+table.list th.checkbox {
+  width: 2em;
+  text-align: center;
+}
+
+table.sensei-decisions {
+  border-collapse: collapse;
+  font-size: .95em;
+}
+
+table.sensei-decisions td {
+  border: 0;
+  padding: 0 .4em 0 0;
+  white-space: nowrap;
+}
+
+.sensei-decision {
+  display: inline-block;
+  padding: 0 .3em;
+  border-radius: 3px;
+  font-size: .85em;
+}
+
+.sensei-decision-dropped { background: #fcf8e3; color: #8a6d3b; }
+.sensei-decision-refused { background: #f2dede; color: #a94442; }
+
+table.sensei-changes td.sensei-current-value {
+  color: #777;
+}
+
+table.sensei-changes td.sensei-proposed-value {
+  font-weight: bold;
+}

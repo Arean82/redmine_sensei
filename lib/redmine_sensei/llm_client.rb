@@ -21,6 +21,10 @@ module RedmineSensei
                           :latency_ms, keyword_init: true)
 
     RETRYABLE_STATUS = [429, 500, 502, 503, 504].freeze
+    # Some OpenAI-compatible layers reject response_format outright (Anthropic's
+    # compatibility layer returns 400 for json_object). The plugin asks for JSON
+    # in the prompt anyway, so the field is a hint that can be dropped.
+    JSON_MODE_REJECTED_STATUS = [400, 422].freeze
     MAX_ATTEMPTS = 2
     RETRY_DELAY = 1
     ERROR_BODY_PREVIEW = 200
@@ -54,7 +58,11 @@ module RedmineSensei
       ensure_supported_scheme!(uri)
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      response = send_with_retries(uri, messages)
+      response = send_with_retries(uri, messages, :json_mode => true)
+      if json_mode_rejected?(response)
+        Rails.logger.info('redmine_sensei: provider rejected response_format, retrying without it')
+        response = send_with_retries(uri, messages, :json_mode => false)
+      end
       latency = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
 
       interpret(response, latency)
@@ -80,11 +88,11 @@ module RedmineSensei
       raise ConfigurationError, 'Sensei endpoint must be an absolute http or https URL'
     end
 
-    def send_with_retries(uri, messages)
+    def send_with_retries(uri, messages, json_mode:)
       attempts = 0
       loop do
         attempts += 1
-        response = request_once(uri, messages)
+        response = request_once(uri, messages, json_mode)
         return response unless retryable?(response) && attempts < MAX_ATTEMPTS
 
         @sleeper.call(RETRY_DELAY)
@@ -92,11 +100,11 @@ module RedmineSensei
       end
     end
 
-    def request_once(uri, messages)
+    def request_once(uri, messages, json_mode)
       request = Net::HTTP::Post.new(URI.parse(completions_url).request_uri)
       request['Content-Type'] = 'application/json'
       request['Authorization'] = "Bearer #{api_key}"
-      request.body = body(messages)
+      request.body = body(messages, json_mode)
       http_for(uri).request(request)
     end
 
@@ -110,13 +118,14 @@ module RedmineSensei
       http
     end
 
-    def body(messages)
-      {
+    def body(messages, json_mode)
+      payload = {
         :model => model,
         :messages => messages,
-        :temperature => temperature,
-        :response_format => { :type => 'json_object' }
-      }.to_json
+        :temperature => temperature
+      }
+      payload[:response_format] = { :type => 'json_object' } if json_mode
+      payload.to_json
     end
 
     def interpret(response, latency)
@@ -142,6 +151,10 @@ module RedmineSensei
 
     def retryable?(response)
       RETRYABLE_STATUS.include?(response.code.to_i)
+    end
+
+    def json_mode_rejected?(response)
+      JSON_MODE_REJECTED_STATUS.include?(response.code.to_i)
     end
 
     def preview(body)
