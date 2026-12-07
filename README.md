@@ -9,6 +9,7 @@ values recorded so it can be reverted.
 ![Redmine](https://img.shields.io/badge/Redmine-6.0%2B-b32024)
 ![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-cc342d)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![CI](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml)
 
 **Version 1.4.1** · Redmine 6.0+ · MIT
 
@@ -459,7 +460,7 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 25 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
 
 ```
-244 runs, 590 assertions, 0 failures, 0 errors, 0 skips
+246 runs, 598 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh
@@ -471,6 +472,58 @@ stale, permission refusal, dry run), analyzer (prompt, dedup, budgets), JSON
 reader, settings, provider client (retries, error mapping, `response_format`
 fallback), pruner, dispatcher, scheduler sweep, MCP tools, locale integrity, and
 every HTML and JSON controller.
+
+### Running the suite on a machine that is not CI
+
+Two environment facts break a naive run on a normal installation. Neither is a
+plugin defect, and CI does not hit either because it checks out a clean Redmine.
+
+**1. The bundle must include the `test` group.** Redmine's `test/test_helper.rb`
+requires `mocha`, which lives in the test group. If `.bundle/config` carries
+`BUNDLE_WITHOUT: development:test`, the suite aborts with
+`cannot load such file -- mocha/minitest`. Point Bundler at a config that keeps
+the group:
+
+```sh
+mkdir -p /tmp/sensei_app_config
+printf -- '---\nBUNDLE_PATH: "~/.sensei-bundle"\nBUNDLE_WITH: "test"\nBUNDLE_WITHOUT: "development"\n' > /tmp/sensei_app_config/config
+BUNDLE_APP_CONFIG=/tmp/sensei_app_config bin/bundle check
+BUNDLE_APP_CONFIG=/tmp/sensei_app_config REDMINE_PLUGINS_DIRECTORY=/path/to/plugins \
+  bin/rails test /path/to/plugins/redmine_sensei/test
+```
+
+The same setting is what makes `RAILS_ENV=development` boot: `development.rb`
+requires `listen`, which your default `.bundle/config` may be excluding.
+
+**2. A schema with `pgroonga` cannot be loaded by a non-superuser role.** Redmine
+7 enables the `pgroonga` extension and declares four `using: :pgroonga` indexes in
+`db/schema.rb`. Unless the database role may create the extension, `bin/rails test`
+fails in `db:test:load_schema` with `PG::InsufficientPrivilege`, then
+`PG::UndefinedObject: access method "pgroonga" does not exist`. Either grant the
+role superuser rights, or build the test database from a copy of the schema
+without those five lines:
+
+```sh
+cd /path/to/redmine
+python3 - <<'PY'
+src, out = 'db/schema.rb', '/tmp/sensei_schema.rb'
+lines = open(src, encoding='utf-8').read().split('\n')
+kept = [l for l in lines
+        if 'enable_extension "pgroonga"' not in l
+        and not ('pgroonga' in l and l.strip().startswith('t.index'))]
+open(out, 'w', encoding='utf-8').write('\n'.join(kept))
+PY
+RAILS_ENV=test SCHEMA=/tmp/sensei_schema.rb bin/rails db:schema:load
+```
+
+Then sync `ar_internal_metadata.schema_sha1` to the SHA-1 of the real
+`db/schema.rb`, so Rails does not reload the schema (and truncate
+`schema_migrations`) on the next run. `db/schema.rb` itself is never edited:
+
+```sh
+SHA=$(python3 -c "import hashlib;print(hashlib.sha1(open('db/schema.rb','rb').read()).hexdigest())")
+SENSEI_SCHEMA_SHA="$SHA" RAILS_ENV=test bin/rails runner 'ActiveRecord::Base.connection.execute("UPDATE ar_internal_metadata SET value = \x27#{ENV["SENSEI_SCHEMA_SHA"]}\x27 WHERE key = \x27schema_sha1\x27")'
+```
 
 CI runs the same suite in `.github/workflows/ci.yml`:
 
@@ -509,6 +562,7 @@ and is tagged `vX.Y.Z` with the changelog heading as the message.
 - Before reporting, check the runs page and `redmine_sensei:stats`; most "nothing
   happened" cases are a disabled rule, a missing module, an idle worker or a spent
   budget, and each of those is visible there.
+- Security problems: **not** the public tracker. Follow [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
@@ -522,6 +576,9 @@ and is tagged `vX.Y.Z` with the changelog heading as the message.
 - Log user-visible changes under `## [Unreleased]` in `CHANGELOG.md` using
   `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`.
 - No regular expressions in the codebase: parsing uses string operations.
+
+The full process, including the rules a pull request is held to, is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

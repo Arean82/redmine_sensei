@@ -28,7 +28,7 @@ class SenseiProposalsControllerTest < ActionController::TestCase
   def test_index_renders_for_admin
     get :index
     assert_response :success
-    assert_not_nil assigns(:proposals)
+    assert_select "tr#sensei-proposal-#{@proposal.id}"
   end
 
   def test_index_is_denied_to_anonymous
@@ -171,6 +171,40 @@ class SenseiProposalsControllerTest < ActionController::TestCase
     body = JSON.parse(@response.body)
     assert_equal [@proposal.id], body['done']
     assert_empty body['failed']
+  end
+
+  def test_show_json_returns_the_rejection_reason
+    previous = Setting.rest_api_enabled?
+    Setting.rest_api_enabled = '1'
+    post :reject, :params => { :id => @proposal.id, :reason => 'hallucinated',
+                               :key => User.find(1).api_key }, :format => :json
+    Setting.rest_api_enabled = previous
+
+    assert_response :success
+    body = JSON.parse(@response.body)
+    assert_equal 'hallucinated', body['rejection_reason']
+
+    previous = Setting.rest_api_enabled?
+    Setting.rest_api_enabled = '1'
+    get :show, :params => { :id => @proposal.id, :key => User.find(1).api_key },
+               :format => :json
+    Setting.rest_api_enabled = previous
+
+    assert_response :success
+    assert_equal 'hallucinated', JSON.parse(@response.body)['rejection_reason']
+  end
+
+  def test_json_omits_the_rejection_reason_while_pending
+    previous = Setting.rest_api_enabled?
+    Setting.rest_api_enabled = '1'
+    get :show, :params => { :id => @proposal.id, :key => User.find(1).api_key },
+               :format => :json
+    Setting.rest_api_enabled = previous
+
+    assert_response :success
+    body = JSON.parse(@response.body)
+    assert body.key?('rejection_reason')
+    assert_nil body['rejection_reason']
   end
 
   def test_index_offers_a_bulk_form

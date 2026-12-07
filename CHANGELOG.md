@@ -35,6 +35,13 @@ Nothing yet.
 - **Assignee documentation**: rules may target groups when Redmine's group
   assignment setting is on; the policy validates against
   `Project#assignable_users`.
+- **Rejection reason in the REST payload**: `proposal_json` now returns
+  `rejection_reason` — the five-code value after a rejection and `null`
+  otherwise — so a client no longer has to parse the audit entries to read it.
+- **Repository packaging**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, a root
+  `SECURITY.md` (pointing at `docs/SECURITY.md` rather than duplicating it),
+  issue and pull-request templates under `.github/`, a CI status badge, and
+  `docs/release-notes/1.4.1.md` as the published release body.
 
 ### Changed
 
@@ -66,6 +73,14 @@ Nothing yet.
   `database.yml.example`, whose `variables: transaction_isolation
   "READ-COMMITTED"` PostgreSQL rejects with
   `PG::InvalidParameterValue`. The file is written from scratch instead.
+- The proposals controller test no longer calls `assigns`, which Rails extracted
+  into `rails-controller-testing` — a gem Redmine does not bundle, so the test
+  passed on a machine that happened to have it and failed in CI. It now asserts
+  the rendered row with `assert_select`.
+- The README Testing section documents the two things that break a local run and
+  not a CI run: a bundle that excludes the `test` group (so `mocha` cannot load)
+  and a `db/schema.rb` that enables `pgroonga`, which a non-superuser role cannot
+  create. Both now have the commands that fix them.
 
 ## [1.4.0] - 2026-12-07
 

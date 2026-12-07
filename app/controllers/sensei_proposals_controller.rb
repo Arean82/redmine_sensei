@@ -226,6 +226,7 @@ class SenseiProposalsController < ApplicationController
       :status => proposal.status,
       :changes => proposal.changes,
       :rationale => proposal.rationale,
+      :rejection_reason => proposal.rejection_reason,
       :rule => proposal.rule&.name,
       :created_at => proposal.created_at,
       :applied_on => proposal.applied_on,

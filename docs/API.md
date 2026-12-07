@@ -95,8 +95,9 @@ POST /sensei_proposals/12.json/reject
 
 Optional `reason` (one of `wrong_value`, `bad_wording`, `hallucinated`,
 `not_needed`, `other`) and optional `note`, both stored on the proposal and in the
-audit entry. Only a `pending` proposal can be rejected; otherwise `422`. An
-unknown reason is refused with `422`.
+audit entry, and the reason returned as `rejection_reason` in the JSON payload.
+Only a `pending` proposal can be rejected; otherwise `422`. An unknown reason is
+refused with `422`.
 
 ## Bulk approve or reject
 
@@ -149,10 +150,10 @@ when the provider fails or does not implement `/models`.
 
 ## Proposal payload additions
 
-`GET /sensei_proposals/:id.json` includes the `changes` map. The HTML page also
-shows the value recorded before the proposal was made; the JSON payload does not
-expose that baseline, and does not include `rejection_reason` — the reason is
-recorded on the proposal and in the audit entry shown under `audit`.
+`GET /sensei_proposals/:id.json` includes the `changes` map and
+`rejection_reason` — one of the five codes after a rejection, `null` otherwise,
+so a client can always read the key. The HTML page also shows the value recorded
+before the proposal was made; the JSON payload does not expose that baseline.
 
 ## MCP endpoint
 
