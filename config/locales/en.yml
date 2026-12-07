@@ -28,6 +28,8 @@ en:
   label_sensei_tokens: "Tokens (prompt / completion)"
   label_sensei_latency: "Latency"
   label_sensei_error: "Error"
+  label_sensei_mcp_enabled: "MCP endpoint"
+  label_sensei_mcp_enabled_info: "Exposes list/get/approve/reject over JSON-RPC at /sensei_mcp, using Redmine API keys and the same project permissions. Off by default."
   label_sensei_retention_days: "Retention"
   label_sensei_retention_days_info: "Runs and proposals that were never applied are deleted after this many days by the redmine_sensei:prune task. Applied proposals are never deleted."
 

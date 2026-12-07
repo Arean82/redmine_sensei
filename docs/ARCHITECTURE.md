@@ -226,6 +226,16 @@ itself, which is why the registry is reset rather than merged
 on, no code path writes to an issue. Revert is still allowed, because it only
 undoes a write that must have happened before dry run was enabled.
 
+## MCP
+
+`SenseiMcpController` is a JSON-RPC 2.0 surface, not a second implementation: it
+calls the same `Applier` and proposal model as the HTML controllers, and checks
+`view_sensei_proposals` / `review_sensei_proposals` per proposal. It is disabled
+unless `mcp_enabled` is on, refuses anonymous callers, and answers with JSON even
+when unauthenticated so a client does not receive an HTML login page. Its
+internal method is named `dispatch_rpc` because `dispatch` is ActionController's
+own private entry point.
+
 ## Deliberate non-goals
 
 - No scheduler inside the plugin. Analysis is event-driven; batch analysis, if

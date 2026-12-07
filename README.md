@@ -5,36 +5,82 @@ issue, a deterministic policy filters them, a person approves, and the change is
 written through Redmine's own permission and workflow rules — with before/after
 values recorded so it can be reverted.
 
-Version 1.4.1 · Redmine 6.0+ · MIT
+![Version](https://img.shields.io/badge/version-1.4.1-blue)
+![Redmine](https://img.shields.io/badge/Redmine-6.0%2B-b32024)
+![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-cc342d)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+**Version 1.4.1** · Redmine 6.0+ · MIT
 
 [Repository](https://github.com/Arean82/redmine_sensei) ·
 [Issues](https://github.com/Arean82/redmine_sensei/issues) ·
 [Releases](https://github.com/Arean82/redmine_sensei/releases) ·
-[Changelog](CHANGELOG.md)
+[Changelog](CHANGELOG.md) ·
+[Documentation](docs/)
 
 ---
 
-## Why this exists
+## Table of contents
 
-Plenty of Redmine AI plugins add a chat box. Sensei is not one. It is built for
-the question a tracker owner actually asks: *"If I let a model touch my issues,
-what could go wrong, and what would I have to show afterwards?"*
+- [Overview](#overview)
+- [Safety model](#safety-model)
+- [Architecture](#architecture)
+- [Feature matrix](#feature-matrix)
+- [Compatibility](#compatibility)
+- [Installation](#installation)
+- [Configuration reference](#configuration-reference)
+- [Rules reference](#rules-reference)
+- [Permissions](#permissions)
+- [Review workflow](#review-workflow)
+- [Providers](#providers)
+- [REST API](#rest-api)
+- [MCP endpoint](#mcp-endpoint)
+- [Operations](#operations)
+- [Security and data egress](#security-and-data-egress)
+- [Limits and scaling](#limits-and-scaling)
+- [Testing](#testing)
+- [Versioning and releases](#versioning-and-releases)
+- [Limitations](#limitations)
+- [Support](#support)
+- [Contributing](#contributing)
+- [License](#license)
 
-The answer is the design:
+## Overview
 
-- the model never writes. It only proposes;
+Most Redmine AI plugins add a chat box. Sensei answers a different question: *if
+a model is allowed to touch my issues, what could go wrong, and what can I show
+afterwards?*
+
+The answer is structural:
+
+- the model **never writes**. It only proposes;
 - every proposal is filtered against the rule and against Redmine's own data
   before it is stored;
-- a named person approves, and Redmine's permissions decide whether the write is
-  allowed;
-- every decision is recorded, with the values before and after;
-- an applied change can be reverted while the issue still matches what was
+- a **named person** approves, and Redmine's permissions decide whether the write
+  is allowed;
+- every decision is **recorded**, with the values before and after;
+- an applied change can be **reverted** while the issue still matches what was
   written.
 
-If your priority is a conversational assistant, use one of the chat plugins. If
-your priority is *automation you can audit*, this is the shape.
+If you want a conversational assistant, use a chat plugin. If you want automation
+you can audit, this is the shape.
 
-## How it works
+## Safety model
+
+| Gate | Enforced by | Effect |
+| --- | --- | --- |
+| Field whitelist | `Policy` | A field the rule does not allow is dropped before storage |
+| Value validation | `Policy` + Redmine validators | IDs must resolve to real priorities, statuses, project trackers and assignable principals; custom fields are validated with their own format |
+| No-op removal | `Policy` | A proposed value equal to the current one never becomes a proposal |
+| Human decision | `ProposalsController` | Approve, reject or revert require `review_sensei_proposals` |
+| Redmine authorisation | `Applier` uses `Issue#safe_attributes=` | Role permission and workflow rules are applied by Redmine, not re-implemented |
+| Stale detection | `Applier` | An approval cannot overwrite an edit made after the proposal |
+| Reversibility | `Applier#revert!` | Before/after values are stored; revert is refused if the issue moved again |
+| Dry run | `Applier` | When on, **no** code path writes to an issue, including approval |
+| Loop prevention | `RedmineSensei.without_dispatch` | Writes made by Sensei cannot trigger another analysis |
+| Budgets | `Budget` | Daily call and token limits, plugin-wide and per rule |
+
+## Architecture
 
 ```
 issue saved ──► rule matches ──► model proposes JSON
@@ -48,7 +94,7 @@ issue saved ──► rule matches ──► model proposes JSON
                      ┌────────────────┴────────────────┐
                      ▼                                 ▼
              reviewer approves                  reviewer rejects
-                     │
+                     │                                 (reason recorded)
                      ▼
    Issue#safe_attributes= as the reviewer · workflow enforced by Redmine
                      │
@@ -56,69 +102,70 @@ issue saved ──► rule matches ──► model proposes JSON
         audit (before / after) ──► revert, if the issue is unchanged
 ```
 
-Every step is recorded in `sensei_runs` (the model call) and
-`sensei_audit_entries` (what was proposed, applied, rejected, reverted, refused).
+Every step is recorded in `sensei_runs` (the model call, with per-field
+outcomes) and `sensei_audit_entries` (what was proposed, applied, rejected,
+reverted or refused). Full component, data-model and failure-mode reference:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Features
+## Feature matrix
 
-- **Rules** per project or global, fired on issue creation or on governed
-  updates. A comment that changes nothing governed does not call the model.
-- **Deterministic policy** between the model and the database: field whitelist,
-  ids resolved against priorities, statuses, project trackers and assignable
-  principals, subjects length-checked, no-ops dropped.
-- **Human review** on the issue page and in a project list, with rationale and a
-  side-by-side view of the proposed values.
-- **Audit trail** with actor and before/after values for every decision.
-- **Revert** an applied change while the issue still matches what was written.
-- **Optional auto-apply**, limited to description, priority and assignee;
-  anything that touches subject, tracker or status always waits for a person.
-- **Issue custom fields**, addressed as `cf_<id>`, validated with the field's own
-  format, offered as checkboxes on the rule form and rendered readably in review.
-- **Bulk review**: select several pending proposals and approve or reject them in
-  one action; each one is authorised and applied on its own, with a per-item
-  failure list.
-- **Budgets**: a daily call and token limit, plugin-wide or per rule. Analysis is
-  skipped with a visible reason once the allowance is spent.
-- **Scheduled trigger**: a rule can sweep issues that have not moved in N days,
-  with a per-issue cooldown, from cron or from a button on the rules page.
-- **Before/after view** and **per-field outcome** on the runs page: a reviewer
-  sees the previous value next to the proposed one, and an administrator sees
-  which field the policy dropped and why.
-- **Deduplication**: the same rule proposing the same values twice does not queue
-  a second proposal.
-- **Rejection reasons** from a fixed set, aggregated for the last 30 days on the
-  rules page, so a rule that keeps failing the same way is visible.
-- **Translatable UI**: every user-facing string is a locale key, and a test
-  verifies the locale file parses, has no duplicate keys, and defines every key
-  the code uses.
-- **Stale detection**: an approval cannot overwrite an edit made after the
-  proposal.
-- **Runs page** with status, model, tokens, latency and error per call, filterable by
-  status and by rule.
-- **REST API** for scripts and other systems.
-- **Retention**: `redmine_sensei:prune` bounds diagnostics; applied proposals are
-  kept forever.
-- **Dry run** stops every write, and **global instructions** append house style
-  to every prompt. Other plugins can add prompt context with
-  `RedmineSensei.register_context_provider`.
-- **Model detection.** The settings page can read the provider's `/models`
-  endpoint, so model names are not baked into the plugin.
-- **No gem dependencies.** Nothing is added to the host bundle.
+**Automation**
 
-## Requirements
-
-| Component | Requirement |
+| Capability | Detail |
 | --- | --- |
-| Redmine | 6.0 or later (declared); the suite is verified on 7.0.3 / Rails 8.1.4 |
-| Ruby | 3.2 or later (as required by the host Redmine) |
-| Provider | Any OpenAI-compatible `/chat/completions` endpoint |
-| Queue | ActiveJob with a running worker (Redmine's default production setup) |
-| Database | Any Redmine-supported database |
+| Event triggers | `issue_created`, `issue_updated` (only when a governed field changed) |
+| Scheduled trigger | `issue_scheduled` with per-rule `stale_days` and `cooldown_days`, swept by cron or a button |
+| Manual trigger | *Analyze now* on the issue page, or `POST /projects/:id/sensei/analyze/:issue_id` |
+| Optional auto-apply | Limited to description, priority and assignee; anything touching subject, tracker or status always waits for a person |
+| Deduplication | An identical pending proposal from the same rule is skipped and recorded |
 
-The migrations are written as `ActiveRecord::Migration[6.1]` and the code avoids
-APIs newer than Redmine 6.0, but 6.x itself has not been exercised here — treat
-the declared floor as the supported floor and the tested version as the
-reference.
+**Governance**
+
+| Capability | Detail |
+| --- | --- |
+| Deterministic policy | Whitelist, ID/value validation, no-op removal, subject length from Redmine's own validator |
+| Custom fields | Addressed as `cf_<id>`, validated by field format, current and possible values sent to the model |
+| Audit trail | Actor, action and before/after values, append-only |
+| Revert | Restores the recorded values if the issue has not moved again |
+| Rejection reasons | Fixed set (`wrong_value`, `bad_wording`, `hallucinated`, `not_needed`, `other`), aggregated for 30 days |
+| Dry run | Blocks every write while still producing proposals |
+
+**Operations**
+
+| Capability | Detail |
+| --- | --- |
+| Runs page | Status, model, tokens, latency, error and per-field policy outcome per call |
+| Budgets | Daily call and token limits, plugin-wide or per rule, counted from `sensei_runs` |
+| Retention | `redmine_sensei:prune`, plus a **Prune now** button with the last-prune time |
+| Model detection | Reads the provider's `/models` endpoint; typing a name always works |
+| Translations | Every string is a locale key; `redmine_sensei:locales` reports what a translation misses |
+| CI | GitHub Actions workflow, matrix over two Redmine branches and three Ruby versions |
+
+**Integration**
+
+| Capability | Detail |
+| --- | --- |
+| REST API | Proposals: list, show, approve, reject, revert, bulk, plus analysis trigger and model list |
+| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` (off by default) |
+| Context providers | Other plugins can append prompt context via `RedmineSensei.register_context_provider` |
+| Provider key | Database setting or `REDMINE_SENSEI_API_KEY`, the environment taking precedence |
+
+## Compatibility
+
+| Component | Supported |
+| --- | --- |
+| Redmine | 6.0 or later (declared). Verified on **7.0.3**; CI also targets **6.1-stable** |
+| Rails | As shipped with the Redmine release (verified on 8.1.4) |
+| Ruby | As required by your Redmine: 6.1 allows `< 3.5`, 7.0 allows `< 4.1`. Verified on **3.3.8**; CI: 3.3, 3.4, and 4.0 on 7.0 |
+| Database | Any Redmine-supported database. Only ANSI SQL is used (`COALESCE`, bind parameters) |
+| Queue | ActiveJob with a running worker (Redmine's default production setup) |
+| Provider | Any OpenAI-compatible `/chat/completions` endpoint |
+| Gems | **None added** to the host bundle |
+
+Migrations are `ActiveRecord::Migration[6.1]` with `change`, so they roll back
+cleanly. They are owned by Redmine's task and recorded under the
+`<version>-redmine_sensei` key; running `db:migrate` instead would not register
+them.
 
 ## Installation
 
@@ -136,7 +183,7 @@ RAILS_ENV=production  bin/bundle exec rake redmine:plugins:migrate NAME=redmine_
 RAILS_ENV=development bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
 ```
 
-Restart the application (and the job worker) afterwards. The plugin is disabled
+Restart the application **and the job worker** afterwards. The plugin is disabled
 until an administrator configures it.
 
 Without git, download the archive from
@@ -150,7 +197,12 @@ RAILS_ENV=production bin/rails runner \
   'puts RedmineSensei::VERSION; puts (SenseiRule.column_names & %w[daily_call_limit daily_token_limit stale_days cooldown_days]).inspect'
 ```
 
-The version must match this README, and the array must list all four columns.
+Expected (for this release):
+
+```
+1.4.1
+["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
+```
 
 ### Development environment
 
@@ -174,77 +226,88 @@ RAILS_ENV=development bin/bundle exec rake redmine:plugins:migrate NAME=redmine_
 To go back to the shipped setting: `bin/bundle config set --local without development:test`.
 Production is unaffected either way — it does not load `listen`.
 
-## Upgrade
-
-```sh
-cd /path/to/redmine
-
-git -C plugins/redmine_sensei pull
-
-RAILS_ENV=production  bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
-RAILS_ENV=development bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
-```
-
-Restart the application and the job worker. Settings added by the new version
-appear with their defaults; stored values are untouched. Skipping the development
-line is fine if you do not run that environment.
-
-## Uninstall
-
-```sh
-cd /path/to/redmine
-
-RAILS_ENV=production  bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0
-RAILS_ENV=development bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0
-
-rm -rf plugins/redmine_sensei
-```
-
-Then restart Redmine.
-
-The migration down **drops all four tables**, including `sensei_proposals` and
-`sensei_audit_entries` — the record of what was changed and how to undo it. If
-that record matters, export it first:
-
-```sh
-pg_dump -t 'sensei_*' "$REDMINE_DATABASE" > sensei_backup.sql
-```
-
-Before removing the directory, optionally disable the **Sensei** module on each
-project (**Project → Settings → Modules**) so no project keeps a module whose
-permissions no longer exist. Role permissions for `view_sensei_proposals`,
-`review_sensei_proposals` and `run_sensei_analysis` disappear with the plugin;
-the rows left in the roles table are inert.
-
-Nothing else is written outside the database — there are no files, assets or gems
-to clean up.
-
-## Configuration
+## Configuration reference
 
 **Administration → Plugins → Redmine Sensei → Configure**
 
-| Setting | Default | Meaning |
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| Enable Sensei | off | Master switch |
-| API endpoint | — | Base URL such as `https://api.example.com/v1`, or the full `/chat/completions` URL |
+| Enable Sensei | off | Master switch; nothing is analysed while off |
+| API endpoint | — | Base URL (`https://api.example.com/v1`) or the full `/chat/completions` URL |
 | API key | — | Sent as `Authorization: Bearer …`; `REDMINE_SENSEI_API_KEY` wins when set |
-| Model | — | Provider's model id. Press **Detect models** to fill the suggestions from the provider; typing a name always works |
+| Model | — | Provider's model id. **Detect models** fills suggestions; typing always works |
 | Temperature | 0.2 | Clamped to 0.0–2.0; invalid values fall back |
-| Request timeout | 60 s | Per call |
-| Max pending proposals per issue | 3 | Further analysis is skipped above this |
-| Daily call limit | 0 (off) | Provider calls per day across the plugin; a rule may set its own |
+| Request timeout | 60 s | Per provider call; invalid values fall back |
+| Max pending proposals per issue | 3 | Analysis is skipped above this per issue |
+| Daily call limit | 0 (off) | Provider calls per day across the plugin |
 | Daily token limit | 0 (off) | Prompt + completion tokens per day across the plugin |
-| Recent comments in the prompt | 5 | How many comments accompany the issue; only ones the rule's author may read |
+| Recent comments in the prompt | 5 | Only comments the rule's author may read |
 | Additional system instructions | — | Appended to every prompt, for house style |
-| Dry run | off | Nothing is written to an issue, auto-apply or approval; proposals are still created |
-| Retention | 90 days | Older runs and never-applied proposals are pruned; **Prune now** runs it immediately |
+| Dry run | off | No write reaches an issue; proposals are still created |
+| Retention | 90 days | Used by `redmine_sensei:prune` and **Prune now** |
+| Scheduled batch limit | 50 | Analyses per scheduled sweep |
+| MCP endpoint | off | Enables `POST /sensei_mcp` |
 
 Prefer the environment variable for the key: Redmine stores settings in the
 database, where they end up in dumps and backups.
 
 ```sh
-REDMINE_SENSEI_API_KEY=sk-... # set for the web and worker processes
+REDMINE_SENSEI_API_KEY=sk-...   # set it for the web process and the worker
 ```
+
+## Rules reference
+
+**Administration → Sensei rules.** A rule consists of:
+
+| Part | Meaning |
+| --- | --- |
+| Project | One project, or empty for every project with the module enabled |
+| Trigger | `issue_created`, `issue_updated`, or `issue_scheduled` |
+| Fields | Any of `subject`, `description`, `priority_id`, `assigned_to_id`, `tracker_id`, `status_id`, plus issue custom fields as `cf_<id>` (at least one) |
+| Instruction | The administrator's task for the model |
+| Auto-apply | Honoured only when every change is limited to description, priority or assignee |
+| Budget | Optional per-rule daily call and token limits (0 defers to the plugin setting) |
+| Scheduling | `stale_days` and `cooldown_days`, used by the scheduled trigger |
+| Enabled | Disabled rules are never matched |
+
+The rules page shows pending counts, last run status, and rejection reasons for
+the last 30 days.
+
+**Assignees.** A rule can assign users and, when *Administration → Settings →
+Issues → Allow group assignment* is enabled, groups as well: the policy validates
+against `Project#assignable_users`, which returns both. A principal that is not
+assignable in the project is refused with a reason rather than dropped silently.
+
+## Permissions
+
+Enable the **Sensei** module per project (*Project → Settings → Modules*) and
+grant permissions to roles (*Administration → Roles and permissions*):
+
+| Permission | Scope | Grants |
+| --- | --- | --- |
+| `view_sensei_proposals` | Project | See proposals on the issue page, in the list and over the API |
+| `review_sensei_proposals` | Project | Approve, reject, revert, bulk actions, MCP approve/reject |
+| `run_sensei_analysis` | Project | *Analyze now* and the API analysis trigger |
+| Rule management | Global | Administrators only: a rule decides which fields any project's issues may change |
+
+The cross-project proposal list is administrator-only, because Redmine's
+permission model has no global equivalent for a project permission.
+
+## Review workflow
+
+Open an issue: pending proposals appear below the details block with the
+rationale, the proposed values and Approve/Reject buttons. The proposal page adds
+the **before** value recorded when the proposal was made, the audit log, and — for
+an applied proposal — the revert action.
+
+The proposals list adds a checkbox per pending proposal and one action for the
+selection. Each proposal is authorised and applied on its own, so a stale item is
+reported and skipped instead of aborting the batch.
+
+A rejection carries a reason from a fixed set — *Wrong value*, *Bad wording*,
+*Invented content*, *Not needed*, *Other* — plus an optional note. The rules page
+aggregates them, which is the quickest signal that a rule's instruction needs
+rewriting.
 
 ## Providers
 
@@ -274,99 +337,31 @@ Two caveats worth knowing before choosing:
 - **Claude's compatibility layer is labelled by Anthropic as intended for testing
   and comparison, not as a long-term production interface.** It works here; for
   production Claude, put LiteLLM in front of the native API.
-- **Azure rejects the `api-key` header.** Sensei sends `Authorization: Bearer`,
-  so Azure needs an Entra ID token. The deployment URL shape is fine because the
+- **Azure rejects the `api-key` header.** Sensei sends `Authorization: Bearer`, so
+  Azure needs an Entra ID token. The deployment URL shape is fine because the
   query string (`api-version`) is preserved.
 
 ### Model detection
 
-The model field is a normal text input with a suggestion list, so any provider
-works even when it cannot be queried:
-
 1. Save the endpoint, key and model settings.
-2. Press **Detect models** next to the field. Sensei calls
-   `GET {endpoint}/models` server-side (the key never reaches the browser), caches
-   the result for one hour and lists it in the field's autocomplete.
+2. Press **Detect models** beside the field. Sensei calls `GET {endpoint}/models`
+   server-side (the key never reaches the browser), caches the result for an hour
+   and offers it as autocomplete.
 3. If the provider has no `/models` endpoint, the page shows the provider's own
    error and the field still accepts a typed name.
-
-From the console:
 
 ```sh
 RAILS_ENV=production bin/bundle exec rake redmine_sensei:models
 ```
 
-Scripts can use the same data over the API:
-
-```sh
-curl -s -H "X-Redmine-API-Key: $REDMINE_KEY" \
-  https://redmine.example.com/sensei_models.json
-# {"models":["...","..."]}
-```
-
 The list is a convenience, never a constraint: nothing validates the model name
-against it, so a new model works the moment the provider serves it.
-
-## Rules
-
-**Administration → Sensei rules.** A rule is:
-
-- a **project**, or all projects;
-- a **trigger**: `issue_created`, `issue_updated` with a governed field changed,
-  or `issue_scheduled` with `stale_days` and `cooldown_days`;
-- the **fields the model may change**: any of `subject`, `description`,
-  `priority_id`, `assigned_to_id`, `tracker_id`, `status_id`, plus any issue
-  custom field as `cf_<id>` (at least one);
-- an **instruction** describing what to look for;
-- **auto-apply**, honoured only when every proposed value is limited to
-  `description`, `priority_id` or `assigned_to_id`.
-
-The rules page shows pending proposal counts and the last run status per rule.
-
-## Permissions
-
-Enable the **Sensei** module per project (**Project → Settings → Modules**) and
-grant permissions to roles (**Administration → Roles and permissions**):
-
-### Rejecting
-
-A rejection carries a reason from a fixed set — *Wrong value*, *Bad wording*,
-*Invented content*, *Not needed*, *Other* — plus an optional note. The rules page
-shows how many rejections each reason collected over the last 30 days, which is
-the quickest signal that a rule's instruction needs rewriting.
-
-| Permission | Grants |
-| --- | --- |
-| View Sensei proposals | See proposals on the issue page and in the list |
-| Review Sensei proposals | Approve, reject, revert |
-| Run Sensei analysis | *Analyze now*, and the API trigger |
-
-Rule management is administrator-only: a rule is global configuration that
-decides which fields any project's issues may be changed in.
-
-The cross-project proposal list is administrator-only, because Redmine's
-permission model has no global equivalent for a project permission.
-
-## Reviewing
-
-Open an issue: pending proposals appear below the details block, with the
-rationale, the proposed values and Approve/Reject buttons. Project members with
-the view permission see the same information read-only.
-
-The proposals list adds a checkbox per pending proposal and one action to apply
-to everything selected. Each proposal is still checked individually, so an
-approval that has become stale is reported and skipped instead of blocking the
-rest.
-
-The proposals list (`/sensei_proposals`, or the project tab) filters by status
-and shows the rule, fields and time for each proposal. The rules page links to
-the runs of each rule. A proposal page shows the
-full change set, the audit log, and — for an applied proposal — the revert
-button.
+against it.
 
 ## REST API
 
-Full reference with request and response examples: [docs/API.md](docs/API.md).
+Redmine's REST API must be enabled (*Administration → Settings → API*).
+Authenticate with `X-Redmine-API-Key` (or the `key` parameter); permissions and
+visibility are identical to the web interface.
 
 ```
 GET  /sensei_proposals.json
@@ -374,120 +369,157 @@ GET  /sensei_proposals/:id.json
 POST /sensei_proposals/:id/approve.json
 POST /sensei_proposals/:id/reject.json
 POST /sensei_proposals/:id/revert.json
+POST /sensei_proposals/bulk.json
 POST /projects/:project_id/sensei/analyze/:issue_id.json
-GET  /sensei_models.json            # administrator: list the provider's models
+GET  /sensei_models.json
 ```
 
-Redmine's REST API must be enabled; authenticate with `X-Redmine-API-Key` or the
-`key` parameter. Permissions and visibility are the same as in the web
-interface. Errors are `409` for a stale proposal and `422` for a refused write.
+`409` means the issue changed since the proposal was made; `422` means the write
+was refused; `403` also covers dry run. Full reference with examples:
+[docs/API.md](docs/API.md).
+
+## MCP endpoint
+
+Off by default. Enable it under *MCP endpoint* in the plugin settings; it then
+answers JSON-RPC 2.0 at `POST /sensei_mcp` using Redmine API-key
+authentication. Every tool runs as the calling user and is bound by the same
+project permissions as the web interface.
+
+| Tool | Arguments | Needs |
+| --- | --- | --- |
+| `list_proposals` | `status` (optional) | view permission on each proposal's project |
+| `get_proposal` | `id` | the same |
+| `approve_proposal` | `id`, `note` (optional) | `review_sensei_proposals` |
+| `reject_proposal` | `id`, `reason`, `note` (optional) | `review_sensei_proposals` |
+
+Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Anonymous callers are
+refused with JSON, never a login redirect.
 
 ## Operations
 
-- **Queue.** Analysis runs in `RedmineSensei::AnalyzeIssueJob` on the default
-  queue. A worker must be running, or proposals will simply appear later.
-- **Scheduled sweep.** `redmine_sensei:triage` queues the sweep; cron it. The
-  **Run scheduled sweep now** button on the rules page queues the same job.
-  `LIMIT` caps analyses per sweep, defaulting to `scheduled_batch_limit`.
-- **Budgets.** `Daily call limit` and `Daily token limit` are counted from
-  `sensei_runs` for the current day. When the allowance is spent, analysis is
-  skipped and the reason appears on the runs page; nothing is charged.
-- **Retention.** **Prune now** on the settings page deletes runs and
-  never-applied proposals older than the retention setting and shows when it last
-  ran; `rake redmine_sensei:prune` does the same from cron. Applied proposals are
-  never deleted.
-- **Diagnostics.** `rake redmine_sensei:stats` prints counts per status; the
-  runs page shows each call with its error.
-- **Logging.** Lines are prefixed with `redmine_sensei:`. Keys are never logged.
+| Topic | Detail |
+| --- | --- |
+| Queue | Analysis runs in `RedmineSensei::AnalyzeIssueJob` on the default queue; a worker must be running |
+| Scheduled sweep | `redmine_sensei:triage` queues `ScheduledSweepJob`; cron it. `LIMIT` caps analyses per run |
+| Budgets | Counted from `sensei_runs` for the current day; exceeding a limit records a skipped run and spends nothing |
+| Retention | `redmine_sensei:prune` or **Prune now**; applied proposals are never deleted |
+| Diagnostics | `redmine_sensei:stats`; the runs page shows per-field outcomes |
+| Translations | `redmine_sensei:locales LOCALE=<code> VERBOSE=1` |
+| Logging | Lines are prefixed `redmine_sensei:`; keys are never logged |
+
+Cron examples:
+
+```cron
+30 6 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage
+15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune
+```
 
 Install, upgrade, uninstall, backup, monitoring and a troubleshooting table:
 [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
-## Security
+## Security and data egress
 
-Prompt injection, data sent to the provider, key storage, permissions and cost
-controls are described in [docs/SECURITY.md](docs/SECURITY.md). In short:
+Full reference: [docs/SECURITY.md](docs/SECURITY.md). Summary:
 
-- issue content is untrusted input; model output is untrusted output;
-- the policy whitelist and Redmine's `safe_attributes` are the two gates a write
-  has to pass;
-- the key can stay out of the database;
-- only the issue fields listed above and reference names are sent to the
-  provider.
+- Issue content is untrusted input; model output is untrusted output. The model's
+  answer is parsed as a proposal and never executed.
+- The key can live in `REDMINE_SENSEI_API_KEY` instead of the database.
+- An analysis sends: the issue's subject, description, tracker, status, priority
+  and assignee; the rule instruction and any system instructions; up to 100
+  reference labels; up to 5 recent comments; attachment **names** (not contents);
+  and up to 5 other open issue subjects in the same project.
+- Comments and neighbouring issues are filtered with `Journal.visible` /
+  `Issue.visible` for the **rule's author**, so private issues and private notes
+  are never sent.
+- `dry_run`, budgets, `max_pending_proposals` and the batch cap bound cost and
+  blast radius.
 
-## Architecture
+## Limits and scaling
 
-Components, sequence, data model and failure modes:
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+These are design limits, not benchmarks:
 
-| Path | Purpose |
-| --- | --- |
-| `lib/redmine_sensei/policy.rb` | Deterministic validation of proposed changes, core and custom fields |
-| `lib/redmine_sensei/analyzer.rb` | Prompt building, provider call, proposal storage |
-| `lib/redmine_sensei/applier.rb` | The only writer: apply and revert |
-| `lib/redmine_sensei/budget.rb` | Daily call and token allowances |
-| `lib/redmine_sensei/llm_client.rb` | OpenAI-compatible client with one retry on 429/5xx |
-| `lib/redmine_sensei/model_catalog.rb` | Reads the provider's model list for the settings page |
-| `lib/redmine_sensei/applier.rb` | The only writer; also enforces dry run |
-| `lib/redmine_sensei/json_reader.rb` | Extracts the JSON object from a reply |
-| `lib/redmine_sensei/dispatcher.rb` | Decides whether a save is worth a model call |
-| `lib/redmine_sensei/pruner.rb` | Retention |
-| `app/jobs/redmine_sensei/analyze_issue_job.rb` | One job per issue event |
-| `app/controllers/` | Proposals, rules, runs, manual analysis |
-| `app/views/` | Review UI and settings |
+| Limit | Value | Where set |
+| --- | --- | --- |
+| Analyses per scheduled sweep | 50 | `scheduled_batch_limit`, or `LIMIT` |
+| Pending proposals per issue | 3 | `max_pending_proposals` |
+| Reference labels per prompt field | 100 | constant |
+| Neighbouring issues per prompt | 5 | constant |
+| Comments per prompt | 5 | `max_prompt_journals` |
+| Provider timeout | 60 s | `request_timeout` |
+| Retries per call | 1 | 429/5xx only |
 
-Four tables: `sensei_rules`, `sensei_proposals`, `sensei_runs`,
-`sensei_audit_entries`. No foreign keys are added to core tables.
+One job per issue event, not per rule, so ten rules still enqueue one job.
+Proposal listing is paginated and the plugin adds only indexes it needs
+(`sensei_proposals(issue_id, status)`, `sensei_runs(created_at)`).
 
-## Tests
+## Testing
 
-The suite is Minitest, run from the Redmine root with the plugin reachable from
-the configured plugins directory:
+25 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
+
+```
+244 runs, 590 assertions, 0 failures, 0 errors, 0 skips
+```
 
 ```sh
 REDMINE_PLUGINS_DIRECTORY=/path/to/plugins bin/rails test /path/to/plugins/redmine_sensei/test
 ```
 
-Verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8, where the suite is green
-(no failures, errors or skips). It covers the policy, applier (apply, revert,
-stale, permission refusal), analyzer, JSON reader, settings, client retries and
-error mapping, pruner, dispatcher, the views, and both the HTML and JSON
-controllers.
+Coverage includes the policy (core and custom fields), applier (apply, revert,
+stale, permission refusal, dry run), analyzer (prompt, dedup, budgets), JSON
+reader, settings, provider client (retries, error mapping, `response_format`
+fallback), pruner, dispatcher, scheduler sweep, MCP tools, locale integrity, and
+every HTML and JSON controller.
+
+CI runs the same suite in `.github/workflows/ci.yml`:
+
+| Redmine | Ruby |
+| --- | --- |
+| 6.1-stable | 3.3, 3.4 |
+| 7.0-stable | 3.3, 3.4, 4.0 |
+
+Ruby 3.2 is end-of-life (2026-04-01) and is deliberately not tested.
+
+## Versioning and releases
+
+Semantic versioning: **major** for a migration or a break in the REST API or
+stored data, **minor** for backwards-compatible features, **patch** for fixes.
+`RedmineSensei::VERSION` in `lib/redmine_sensei.rb` is the single source of truth
+— `init.rb` passes it to `Redmine::Plugin.register`, so the version shown in
+*Administration → Plugins* is always that one. Every release bumps the constant,
+adds a `CHANGELOG.md` section and updates the version line here, in one commit,
+and is tagged `vX.Y.Z` with the changelog heading as the message.
 
 ## Limitations
 
-- Issues only. Wikis, projects and time entries are not analyzed.
+- Issues only. Wikis, projects and time entries are not analysed.
 - Issue custom fields only: project, user and time-entry custom fields are not
   addressable.
 - One provider configuration for the whole instance.
-- No scheduled or batch analysis; analysis is event-driven or triggered manually.
-- No per-project budget or rate limiter.
-- English UI strings only.
-- No GraphQL layer: Redmine has no GraphQL API, so there is no such layer here.
-- Uninstalling drops the audit trail with the tables (see [Uninstall](#uninstall)).
+- No per-project budget or per-user quota; budgets are per plugin or per rule.
+- No in-process scheduler: the scheduled sweep needs cron or the button.
+- English is the only shipped locale (the UI is fully translatable).
+- No GraphQL layer: Redmine has no GraphQL API.
+- Uninstalling drops the audit trail with the tables (export first).
+
+## Support
+
+- Bugs and feature requests: [issues](https://github.com/Arean82/redmine_sensei/issues).
+- Before reporting, check the runs page and `redmine_sensei:stats`; most "nothing
+  happened" cases are a disabled rule, a missing module, an idle worker or a spent
+  budget, and each of those is visible there.
 
 ## Contributing
 
-- Keep the model on the proposal side of the boundary. Nothing that parses a
-  model reply may write to a Redmine model.
+- Keep the model on the proposal side of the boundary. Nothing that parses a model
+  reply may write to a Redmine model.
 - Add a test to `test/unit` for behaviour and to `test/functional` for a
-  controller or view change; run the suite before opening a change.
+  controller, view or endpoint change; run the suite before opening a change.
 - Update the document that describes what you changed: this file,
-  `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/OPERATIONS.md` or
-  `docs/SECURITY.md`.
-- Changelog entries go in `CHANGELOG.md` under `## [Unreleased]`, using the
-  `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`
-  headings. On release, the `Unreleased` heading is renamed to the new version
-  with its date.
-- Versions follow semantic versioning: **major** for a migration or a break in
-  the REST API or stored data, **minor** for backwards-compatible features,
-  **patch** for fixes.
-- Every release is tagged `vX.Y.Z` on the commit that carries the bump; the tag
-  message repeats the changelog heading so the tag list doubles as a release
-  index. Bump `RedmineSensei::VERSION` in
-  `lib/redmine_sensei.rb` — `init.rb` reads it, so that constant is the version
-  Redmine displays — and update the version line at the top of this README in
-  the same commit.
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md),
+  [docs/OPERATIONS.md](docs/OPERATIONS.md) or [docs/SECURITY.md](docs/SECURITY.md).
+- Log user-visible changes under `## [Unreleased]` in `CHANGELOG.md` using
+  `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`.
+- No regular expressions in the codebase: parsing uses string operations.
 
 ## License
 

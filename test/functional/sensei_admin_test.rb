@@ -45,9 +45,26 @@ class SenseiAdminTest < ActionController::TestCase
     assert_select 'span.sensei-last-pruned', :text => /2026/
   end
 
+  # Parsed with string operations, not a regular expression: the first release
+  # heading in the changelog must be a bare semantic version (Unreleased is not).
+  def latest_changelog_version(path)
+    File.readlines(path).each do |line|
+      text = line.strip
+      next unless text.start_with?('## [')
+      next unless text.include?(']')
+
+      candidate = text.delete_prefix('## [').split(']').first.to_s.strip
+      parts = candidate.split('.')
+      next unless parts.size == 3
+      next unless parts.all? { |part| part.to_i.to_s == part }
+
+      return candidate
+    end
+    nil
+  end
+
   def test_the_plugin_version_matches_the_changelog
-    latest = File.read(File.expand_path('../../CHANGELOG.md', __dir__))
-                 .scan(/^## \[(\d+\.\d+\.\d+)\]/).flatten.first
+    latest = latest_changelog_version(File.expand_path('../../CHANGELOG.md', __dir__))
 
     assert_not_nil latest, 'the changelog has no released version heading'
     assert_equal latest, RedmineSensei::VERSION,

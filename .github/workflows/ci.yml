@@ -11,9 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # Pairs, not a product: Redmine 6.1 pins ruby < 3.5, so 4.0 is only valid
+      # on 7.0. Ruby 3.2 is EOL (2026-04-01) and is deliberately not tested.
       matrix:
-        redmine: ['6.1-stable', '7.0-stable']
-        ruby: ['3.2', '3.3']
+        include:
+          - { redmine: '6.1-stable', ruby: '3.3' }
+          - { redmine: '6.1-stable', ruby: '3.4' }
+          - { redmine: '7.0-stable', ruby: '3.3' }
+          - { redmine: '7.0-stable', ruby: '3.4' }
+          - { redmine: '7.0-stable', ruby: '4.0' }
 
     services:
       postgres:
@@ -51,22 +57,30 @@ jobs:
       - name: Install the plugin where Redmine looks for it
         run: ln -s "$GITHUB_WORKSPACE/redmine_sensei" redmine/plugins/redmine_sensei
 
+      # Redmine's example file is MySQL-first and sets
+      # variables: { transaction_isolation: "READ-COMMITTED" } in every
+      # environment. PostgreSQL rejects that value, so the file is written from
+      # scratch for postgres rather than merged over the example.
       - name: Configure the database
         working-directory: redmine
         run: |
-          cp config/database.yml.example config/database.yml
           ruby -e '
             require "yaml"
-            path = "config/database.yml"
-            config = YAML.load_file(path)
-            %w[test development].each do |env|
-              config[env] ||= {}
-              config[env].merge!("adapter" => "postgresql", "database" => "redmine_#{env}",
-                                 "host" => "127.0.0.1", "username" => "redmine",
-                                 "password" => "redmine", "encoding" => "utf8")
-            end
-            File.write(path, config.to_yaml)
+            config = {
+              "test" => {
+                "adapter"  => "postgresql",
+                "database" => "redmine_test",
+                "host"     => "127.0.0.1",
+                "port"     => 5432,
+                "username" => "redmine",
+                "password" => "redmine",
+                "encoding" => "utf8",
+                "pool"     => 5
+              }
+            }
+            File.write("config/database.yml", config.to_yaml)
           '
+          cat config/database.yml
 
       - name: Install gems
         working-directory: redmine

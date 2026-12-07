@@ -92,6 +92,12 @@
   </p>
 
   <p>
+    <label for="settings_mcp_enabled"><%= l(:label_sensei_mcp_enabled) %></label>
+    <%= check_box_tag 'settings[mcp_enabled]', '1', settings['mcp_enabled'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
+  </p>
+
+  <p>
     <label for="settings_retention_days"><%= l(:label_sensei_retention_days) %></label>
     <%= text_field_tag 'settings[retention_days]', settings['retention_days'], :size => 5 %>
     <em class="info"><%= l(:label_sensei_retention_days_info) %></em>

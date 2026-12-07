@@ -39,7 +39,8 @@ module RedmineSensei
     'system_instructions' => '',
     'daily_call_limit' => '0',
     'daily_token_limit' => '0',
-    'scheduled_batch_limit' => '50'
+    'scheduled_batch_limit' => '50',
+    'mcp_enabled' => '0'
   }.freeze
 
   # Reasons an analysis can be started outside an issue save. They are not rule
@@ -118,6 +119,10 @@ module RedmineSensei
     # cannot turn into an unbounded run.
     def scheduled_batch_limit(source = settings)
       positive_integer(source['scheduled_batch_limit'], 50)
+    end
+
+    def mcp_enabled?(source = settings)
+      source['mcp_enabled'].to_s == '1'
     end
 
     def daily_call_limit(source = settings)

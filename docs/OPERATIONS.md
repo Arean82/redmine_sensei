@@ -2,6 +2,9 @@
 
 ## Install
 
+CI runs Redmine 6.1 and 7.0 with the Ruby versions those releases allow: 3.3 and
+3.4, plus 4.0 on 7.0. Ruby 3.2 is end-of-life (2026-04-01) and is not tested.
+
 ```sh
 cd /path/to/redmine
 git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei   # or copy the directory
@@ -133,6 +136,15 @@ Log lines are prefixed with `redmine_sensei:`.
 | A proposal cannot be rejected | Only a `pending` proposal can be rejected; `applied` ones are reverted instead. |
 | Nothing happens on issue create | The issue was created by a process that skips callbacks, or the queue has no worker. |
 
+## MCP endpoint
+
+Off by default. Enabling **MCP endpoint** in the plugin settings exposes
+`POST /sensei_mcp`, a JSON-RPC 2.0 interface with four tools
+(`list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal`). It
+authenticates with Redmine API keys and enforces the same project permissions as
+the UI, including `review_sensei_proposals` for approve and reject. Disable it
+again if no MCP client is in use: it is another network surface.
+
 ## Translations
 
 All UI strings live in `config/locales/en.yml` and are read through Redmine's
@@ -142,6 +154,11 @@ every `config/locales/*.yml` from a plugin). Redmine's own keys such as
 
 The test suite enforces the file: it must parse, it must not define a key twice,
 and every literal key used in the code must be defined.
+
+Only English ships. No non-English translation is included, because an
+unreviewed machine translation is worse than Redmine's own English fallback.
+`rake redmine_sensei:locales LOCALE=<code> VERBOSE=1` lists what a translator
+still has to cover.
 
 ## Upgrade
 

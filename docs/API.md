@@ -153,6 +153,24 @@ when the provider fails or does not implement `/models`.
 shows the value recorded before the proposal was made; the API does not expose
 that baseline in 1.3.0.
 
+## MCP endpoint
+
+A JSON-RPC 2.0 endpoint for MCP clients, disabled unless enabled in the plugin
+settings. Same API-key authentication; every tool is bound by project
+permissions.
+
+```
+POST /sensei_mcp
+X-Redmine-API-Key: <key>
+{ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+  "params": { "name": "list_proposals", "arguments": { "status": "pending" } } }
+```
+
+Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Tools:
+`list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal`.
+A tool result carries JSON in `result.content[0].text`; failures come back as a
+JSON-RPC error with `-32000` (refused) or `-32602` (unknown tool).
+
 ## Trigger an analysis
 
 ```

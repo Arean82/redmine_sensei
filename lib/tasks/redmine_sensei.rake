@@ -16,6 +16,27 @@ namespace :redmine_sensei do
     puts result.models
   end
 
+  desc 'Report which locale keys a translation is missing (LOCALE=de, VERBOSE=1)'
+  task :locales => :environment do
+    report = RedmineSensei::LocaleReport.new
+    locales = ENV['LOCALE'].present? ? [ENV['LOCALE']] : report.locales_with_files
+
+    if locales.empty?
+      puts 'redmine_sensei: only en.yml is present, nothing to compare'
+      next
+    end
+
+    locales.each do |locale|
+      missing = report.missing(locale)
+      if missing.empty?
+        puts "#{locale}: complete (#{report.keys.size} keys)"
+      else
+        puts "#{locale}: #{missing.size} of #{report.keys.size} keys missing"
+        missing.each { |key| puts "  #{key}" } if ENV['VERBOSE'].present?
+      end
+    end
+  end
+
   desc 'Print Sensei proposal and run counts'
   task :stats => :environment do
     puts "rules:      #{SenseiRule.count}"
@@ -23,5 +44,22 @@ namespace :redmine_sensei do
     puts "runs:       #{SenseiRun.group(:status).count.inspect}"
     puts "retention:  #{RedmineSensei.retention_days} days"
     puts "rejections (30 days): #{SenseiProposal.rejection_reason_counts.inspect}"
+  end
+
+  # The scheduler entry point. Each rule owns its own windows (stale_days,
+  # cooldown_days) and its own budget, so there is nothing to pass here; LIMIT is
+  # the plugin-wide safety cap, measured in analyses per sweep.
+  desc 'Queue the scheduled sweep (cron entry point; LIMIT caps analyses per run)'
+  task :triage => :environment do
+    unless RedmineSensei.enabled?
+      puts 'redmine_sensei: disabled in the plugin settings, nothing to do'
+      next
+    end
+
+    limit = ENV['LIMIT'].to_s.strip.to_i
+    limit = RedmineSensei.scheduled_batch_limit unless limit.positive?
+    RedmineSensei::ScheduledSweepJob.perform_later(:limit => limit)
+
+    puts "redmine_sensei: queued the scheduled sweep (cap #{limit} analyses)"
   end
 end

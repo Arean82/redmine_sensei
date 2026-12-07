@@ -23,6 +23,24 @@ Nothing yet.
 
 ## [1.4.1] - 2026-12-07
 
+### Added
+
+- **MCP endpoint** (off by default): JSON-RPC 2.0 at `POST /sensei_mcp` with
+  four tools — `list_proposals`, `get_proposal`, `approve_proposal`,
+  `reject_proposal` — using Redmine API keys and the same project permissions as
+  the UI. Anonymous callers are refused with JSON, not a login redirect.
+- **Translation tooling**: `RedmineSensei::LocaleReport` and
+  `rake redmine_sensei:locales LOCALE=<code> VERBOSE=1` report which keys a
+  locale still misses. English remains the only shipped locale, deliberately.
+- **Assignee documentation**: rules may target groups when Redmine's group
+  assignment setting is on; the policy validates against
+  `Project#assignable_users`.
+
+### Changed
+
+- Rake tasks consolidated into the single `lib/tasks/redmine_sensei.rake`;
+  `lib/tasks/sensei.rake` is gone. Task names are unchanged.
+
 ### Fixed
 
 - Installation, upgrade and uninstall instructions now use the commands that
@@ -36,6 +54,14 @@ Nothing yet.
   triage task, and a `$REDMINE_HOME` placeholder left in the uninstall block.
 - The Verify snippet prints the version and the four new columns without
   relying on a regular expression.
+- CI no longer tests Ruby 3.2, which reached end-of-life on 2026-04-01. The
+  matrix is now an explicit list of valid pairs: 6.1 × {3.3, 3.4} and
+  7.0 × {3.3, 3.4, 4.0}, matching each branch's own `ruby` pin
+  (`6.1-stable` is `< 3.5.0`, `7.0-stable` is `< 4.1.0`).
+- CI database step no longer copies Redmine's MySQL-first
+  `database.yml.example`, whose `variables: transaction_isolation
+  "READ-COMMITTED"` PostgreSQL rejects with
+  `PG::InvalidParameterValue`. The file is written from scratch instead.
 
 ## [1.4.0] - 2026-12-07
 

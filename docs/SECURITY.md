@@ -73,6 +73,7 @@ An analysis sends the following to the configured endpoint:
 | Attachments | File **names** of up to 10 attachments — never their contents |
 | Other issues | Id and subject of up to 5 other open issues in the same project, for duplicate detection |
 | Context providers | Anything a registered provider adds (none ship with the plugin) |
+| Assignee names | Names of assignable principals, which include groups when group assignment is enabled |
 
 Not sent: user records beyond those reference names, attachments contents,
 journals of other issues, private data the acting identity cannot see.
@@ -89,6 +90,14 @@ legitimately see them — or do not enable the module there.
 
 If none of this is acceptable for a project, do not enable the Sensei module
 there, or point the endpoint at a self-hosted model.
+
+## MCP surface
+
+The MCP endpoint is off by default (`mcp_enabled`). When on it requires an
+authenticated, non-anonymous API key, exposes four tools, and enforces the same
+project permissions as the UI for every call. Approve and reject additionally
+require `review_sensei_proposals`, and the dry-run guard still applies because
+both paths go through the same services.
 
 ## Denial of service and cost
 
