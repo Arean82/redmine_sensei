@@ -101,3 +101,12 @@ jobs:
         env:
           RAILS_ENV: test
         run: bundle exec rails test plugins/redmine_sensei/test
+
+      # Replays recorded model answers through the real pipeline, so a policy or
+      # prompt change that silently alters behaviour fails here rather than in
+      # production. No provider is called.
+      - name: Run the evaluation harness
+        working-directory: redmine
+        env:
+          RAILS_ENV: test
+        run: bundle exec rake redmine_sensei:evaluate

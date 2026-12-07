@@ -150,8 +150,8 @@ when the provider fails or does not implement `/models`.
 
 ## Proposal payload additions
 
-`GET /sensei_proposals/:id.json` includes the `changes` map and
-`rejection_reason` — one of the five codes after a rejection, `null` otherwise,
+`GET /sensei_proposals/:id.json` includes the `changes` map, `confidence`
+(field name to percentage), `min_confidence`, and `rejection_reason` — one of the five codes after a rejection, `null` otherwise,
 so a client can always read the key. The HTML page also shows the value recorded
 before the proposal was made; the JSON payload does not expose that baseline.
 

@@ -125,3 +125,21 @@ table.sensei-decisions td { border: 0; padding: 0 .4em 0 0; white-space: nowrap;
   .sensei-bulk-actions { align-items: flex-start; }
   #sensei-issue-proposals .sensei-context { margin-left: 0; }
 }
+
+/* confidence badge */
+
+.sensei-confidence {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid #d8d8d8;
+  background: #f5f5f5;
+  color: #555;
+  font-size: .82em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sensei-confidence--low { background: #f2dede; border-color: #e6c3c3; color: #a94442; }
+.sensei-confidence--medium { background: #fcf8e3; border-color: #efe3b8; color: #8a6d3b; }
+.sensei-confidence-missing { color: #999; }

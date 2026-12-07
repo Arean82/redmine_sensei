@@ -9,7 +9,12 @@
   <tbody>
     <% proposal.changes.each do |field, value| %>
       <tr>
-        <td data-label="<%= l(:label_sensei_field) %>"><%= h(sensei_field_label(field)) %></td>
+        <td data-label="<%= l(:label_sensei_field) %>">
+          <%= h(sensei_field_label(field)) %>
+          <% if (confidence = proposal.confidence_for(field)) %>
+            <span class="sensei-confidence"><%= confidence %>%</span>
+          <% end %>
+        </td>
         <td class="sensei-current-value" data-label="<%= l(:label_sensei_current_value) %>"><%= simple_format(h(sensei_baseline_value(proposal, field, truncate_text: truncate_text))) %></td>
         <td class="sensei-proposed-value" data-label="<%= l(:label_sensei_proposed_value) %>"><%= simple_format(h(sensei_value(proposal.issue, field, value, truncate_text: truncate_text))) %></td>
       </tr>

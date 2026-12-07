@@ -41,6 +41,7 @@
           <th><%= l(:label_sensei_rule) %></th>
           <th><%= l(:label_sensei_changes) %></th>
           <th><%= l(:field_status) %></th>
+          <th><%= l(:label_sensei_confidence) %></th>
           <th><%= l(:field_created_on) %></th>
         </tr>
       </thead>
@@ -57,6 +58,7 @@
             <td><%= link_to(proposal.changes.keys.map { |field| sensei_field_label(field) }.join(', '),
                             sensei_proposal_path(proposal)) %></td>
             <td><span class="sensei-status sensei-status-<%= proposal.status %>"><%= l("sensei.status.#{proposal.status}") %></span></td>
+            <td><%= sensei_confidence_label(proposal) %></td>
             <td><%= format_time(proposal.created_at) %></td>
           </tr>
         <% end %>

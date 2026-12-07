@@ -36,7 +36,8 @@ module RedmineSensei
         return nil
       end
 
-      response = client.chat(messages)
+      response = client.chat(messages, model: routed_model, fallback_model: fallback_model,
+                                       schema: response_schema)
       run.update!(
         :status => 'succeeded',
         :model => response.model,
@@ -72,6 +73,10 @@ module RedmineSensei
       end
 
       result = Policy.new(issue, rule).filter(parsed['changes'])
+      critique = critique_result(run, parsed, result)
+      if critique
+        result = critique[:result]
+      end
       if result.accepted.empty?
         run.update!(:status => 'skipped', :error_message => rejection_summary(result),
                     :details => { :skipped => result.rejected, :errors => result.errors })
@@ -89,6 +94,8 @@ module RedmineSensei
         return nil
       end
 
+      confidence = confidence_map(parsed, result.accepted.keys)
+      similar = semantic_neighbours
       proposal = SenseiProposal.create!(
         :rule => rule,
         :issue => issue,
@@ -97,15 +104,120 @@ module RedmineSensei
         :changes => result.accepted,
         :baseline => Policy.new(issue, rule).baseline(result.accepted.keys),
         :rationale => parsed['rationale'].to_s,
+        :confidence => confidence,
+        :min_confidence => confidence.values.min,
+        :similar => similar.map { |n| { :issue_id => n.issue_id, :score => n.score } },
         :model => response.model,
         :prompt_tokens => response.prompt_tokens,
         :completion_tokens => response.completion_tokens
       )
       SenseiAuditEntry.record(:proposed, :proposal => proposal,
                                           :details => { :skipped => result.rejected,
-                                                        :errors => result.errors })
+                                                        :errors => result.errors,
+                                                        :critique => critique ? critique[:dropped] : [],
+                                                        :confidence => confidence,
+                                                        :similar => similar.map { |n| { :issue_id => n.issue_id, :score => n.score } } })
       maybe_auto_apply(proposal)
       proposal
+    end
+
+    # Confidence arrives as a hash of field => number, either 0..1 or 0..100.
+    # Anything unparseable, out of range or for a field that was not accepted is
+    # left out rather than guessed: a missing number is honest, a made-up one is
+    # not. Values are stored as whole percentages so the queue can be ordered in
+    # SQL on one integer column.
+    def confidence_map(parsed, fields)
+      raw = parsed['confidence']
+      return {} unless raw.is_a?(Hash)
+
+      fields.each_with_object({}) do |field, result|
+        value = raw[field]
+        next if value.nil?
+        next unless value.is_a?(Numeric) || numeric_text?(value.to_s.strip)
+
+        number = Float(value)
+        percent = number <= 1 ? (number * 100).round : number.round
+        result[field] = percent.clamp(0, 100)
+      end
+    rescue ArgumentError, TypeError
+      {}
+    end
+
+    # Digits with at most one decimal point, checked character by character so
+    # no regular expression is needed anywhere in this plugin.
+    def numeric_text?(text)
+      return false if text.empty?
+
+      body = text.start_with?('-') ? text[1..].to_s : text
+      return false if body.empty?
+
+      parts = body.split('.', -1)
+      return false if parts.length > 2
+
+      parts.all? do |part|
+        part.length.positive? && part.each_char.all? { |char| char >= '0' && char <= '9' }
+      end
+    end
+
+    # The second call: ask the model which of its own changes it still defends.
+    # Fail-open on purpose — an unparseable critique keeps the original answer,
+    # because Policy has already validated it and the reviewer still decides.
+    def critique_result(run, parsed, result)
+      return nil unless RedmineSensei.self_critique?
+      return nil if result.accepted.empty?
+
+      response = client.chat(critique_messages(parsed, result),
+                             model: routed_model, fallback_model: fallback_model)
+      reviewed = JsonReader.extract_object(response.content)
+      keep = reviewed && reviewed['keep']
+      return nil unless keep.is_a?(Array)
+
+      kept_fields = keep.map(&:to_s)
+      dropped = result.accepted.keys - kept_fields
+      reviewed_changes = result.accepted.select { |field, _| kept_fields.include?(field) }
+      run.update!(:completion_tokens => run.completion_tokens.to_i + response.completion_tokens.to_i)
+
+      { :dropped => dropped,
+        :result => Policy::Result.new(:accepted => reviewed_changes,
+                                      :rejected => result.rejected,
+                                      :errors => result.errors) }
+    rescue LlmClient::Error => e
+      Rails.logger.warn("redmine_sensei: self-critique failed, keeping the original answer: #{e.message}")
+      nil
+    end
+
+    def critique_messages(parsed, result)
+      [
+        { :role => 'system',
+          :content => <<~TEXT },
+            You audit a proposed edit to a Redmine issue before a person reviews it.
+            Answer with one JSON object and nothing else: {"keep": [field names]}.
+            Keep a field only when the administrator's task requires that exact change.
+            Drop a field the task does not justify. Never add a field.
+          TEXT
+        { :role => 'user',
+          :content => <<~TEXT }
+            Administrator's task:
+            #{rule.instruction}
+
+            Proposed changes:
+            #{result.accepted.to_json}
+
+            Rationale given by the first model:
+            #{parsed['rationale']}
+          TEXT
+      ]
+    end
+
+    # A classification rule answers with ids only, so a cheaper model settles it.
+    def routed_model
+      return nil unless RedmineSensei.classification_rule?(rule)
+
+      RedmineSensei.fast_model.presence
+    end
+
+    def fallback_model
+      RedmineSensei.fallback_model.presence
     end
 
     def duplicate_proposal(accepted)
@@ -123,6 +235,14 @@ module RedmineSensei
 
       actor = rule.author || issue.author
       return if actor.nil?
+
+      threshold = RedmineSensei.auto_apply_min_confidence
+      if threshold.positive? && proposal.min_confidence.to_i < threshold
+        SenseiAuditEntry.record(:auto_apply_deferred, :proposal => proposal, :user => actor,
+                                                      :details => { :confidence => proposal.min_confidence,
+                                                                    :threshold => threshold })
+        return
+      end
 
       Applier.new(proposal, :user => actor).apply!
       SenseiAuditEntry.record(:auto_applied, :proposal => proposal, :user => actor,
@@ -148,10 +268,13 @@ module RedmineSensei
         You review issues in a Redmine project and propose edits to them.
         You are not chatting with a person. Answer with one JSON object and nothing else.
 
-        The object has exactly two keys:
+        The object has exactly three keys:
           "changes": an object. Each key must be one of: #{rule.allowed_fields.join(', ')}.
         Keys of the form cf_<id> are custom fields; use the value from the list given for that key.
           "rationale": a short sentence explaining the edit.
+          "confidence": an object with the same keys as "changes". Each value is your
+        confidence in that field, as a number from 0 to 1. Be honest: a low number
+        sends the change to a person instead of applying it automatically.
 
         Rules:
         - Only include a field when it must change. Omit anything that is already correct.
@@ -211,6 +334,18 @@ module RedmineSensei
       parts << ''
       parts << "Task given by the administrator:"
       parts << rule.instruction.to_s
+      examples = feedback_examples
+      if examples.any?
+        parts << ''
+        parts << 'How a reviewer judged this rule before:'
+        examples.each { |line| parts << line }
+      end
+      semantic = semantic_examples
+      if semantic.any?
+        parts << ''
+        parts << 'Issues with a similar subject and description:'
+        semantic.each { |line| parts << line }
+      end
       parts << ''
       parts << reference_lists
       parts.join("\n")
@@ -264,12 +399,69 @@ module RedmineSensei
       "#{field} (#{custom_field.name}): #{values.first(MAX_REFERENCE_ENTRIES).join(', ')}"
     end
 
+    # Neighbours are computed at most once per analysis, on first use.
+    def semantic_neighbours
+      return @semantic_neighbours if defined?(@semantic_neighbours)
+
+      @semantic_neighbours =
+        if RedmineSensei.semantic_context?
+          Embedder.new(RedmineSensei.settings, :client => client).neighbours(issue, identity)
+        else
+          []
+        end
+    end
+
+    def semantic_examples
+      semantic_neighbours.map do |neighbour|
+        "- ##{neighbour.issue_id} (similarity #{neighbour.score}): #{neighbour.subject}"
+      end
+    end
+
+    def response_schema
+      ResponseSchema.for(rule, issue)
+    rescue StandardError => e
+      # A schema is an optimisation; a broken one must never stop an analysis.
+      Rails.logger.warn("redmine_sensei: could not build a response schema: #{e.class}: #{e.message}")
+      nil
+    end
+
+    # Rejections are the negative examples, approvals the positive ones. Both
+    # come from this rule's own history, so the model is nudged towards decisions
+    # this team already made, with the reviewer's reason attached.
+    def feedback_examples
+      return [] unless RedmineSensei.learn_from_feedback?
+
+      limit = RedmineSensei.feedback_example_limit
+      return [] if limit.zero?
+
+      lines = []
+      rejected_examples(limit).each do |proposal|
+        reason = proposal.rejection_reason.presence || 'unspecified'
+        lines << "- REJECTED (#{reason}): #{proposal.changes.to_json}"
+      end
+      approved_examples(limit).each do |proposal|
+        lines << "- ACCEPTED: #{proposal.changes.to_json}"
+      end
+      lines
+    end
+
+    def rejected_examples(limit)
+      SenseiProposal.where(:rule_id => rule.id, :status => 'rejected')
+                    .newest_first.limit(limit).to_a
+    end
+
+    def approved_examples(limit)
+      SenseiProposal.where(:rule_id => rule.id, :status => %w[applied reverted])
+                    .newest_first.limit(limit).to_a
+    end
+
     def reference_lists
       blocks = []
       blocks << id_list('priority_id', priorities)
       blocks << id_list('tracker_id', issue.project ? issue.project.trackers.map(&:id) : [])
       blocks << id_list('status_id', IssueStatus.all.map(&:id))
       blocks << id_list('assigned_to_id', assignable_user_ids)
+      blocks << id_list('category_id', issue.project ? issue.project.issue_categories.pluck(:id) : [])
       rule.allowed_fields.each do |field|
         blocks << custom_field_reference(field) if RedmineSensei.custom_field_field?(field)
       end
@@ -296,6 +488,8 @@ module RedmineSensei
         IssueStatus.where(:id => ids).pluck(:id, :name).to_h
       when 'assigned_to_id'
         Principal.where(:id => ids).each_with_object({}) { |p, h| h[p.id] = p.name }
+      when 'category_id'
+        issue.project ? issue.project.issue_categories.where(:id => ids).pluck(:id, :name).to_h : {}
       else
         {}
       end

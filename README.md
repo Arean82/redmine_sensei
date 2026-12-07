@@ -5,13 +5,13 @@ issue, a deterministic policy filters them, a person approves, and the change is
 written through Redmine's own permission and workflow rules — with before/after
 values recorded so it can be reverted.
 
-![Version](https://img.shields.io/badge/version-1.4.2-blue)
+![Version](https://img.shields.io/badge/version-1.5.0-blue)
 ![Redmine](https://img.shields.io/badge/Redmine-6.0%2B-b32024)
 ![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-cc342d)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml)
 
-**Version 1.4.2** · Redmine 6.0+ · MIT
+**Version 1.5.0** · Redmine 6.0+ · MIT
 
 [Repository](https://github.com/Arean82/redmine_sensei) ·
 [Issues](https://github.com/Arean82/redmine_sensei/issues) ·
@@ -84,31 +84,44 @@ you can audit, this is the shape.
 
 ## Architecture
 
-```
-issue saved ──► rule matches ──► model proposes JSON
-                                      │
-                                      ▼
-                 Policy: whitelist · id validation · no-op removal
-                                      │
-                                      ▼
-                          proposal (pending)
-                                      │
-                     ┌────────────────┴────────────────┐
-                     ▼                                 ▼
-             reviewer approves                  reviewer rejects
-                     │                                 (reason recorded)
-                     ▼
-   Issue#safe_attributes= as the reviewer · workflow enforced by Redmine
-                     │
-                     ▼
-        audit (before / after) ──► revert, if the issue is unchanged
+```mermaid
+flowchart TD
+    A[Issue saved] -->|issue_created / issue_updated| B{Rule matches}
+    S[ScheduledSweepJob<br/>issue_scheduled] --> B
+    M[Analyze now button] --> B
+    B -->|no| Z[Nothing happens]
+    B -->|yes| C[Prompt assembly]
+    C --> C1[Rule instruction]
+    C --> C2[Past decisions<br/>rejected + accepted]
+    C --> C3[Semantic neighbours<br/>optional embeddings]
+    C1 --> D[Provider call<br/>schema → json_object → none]
+    C2 --> D
+    C3 --> D
+    D --> P{Policy}
+    P -->|not whitelisted| F[Dropped, reason recorded]
+    P -->|invalid id or value| G[Refused, reason recorded]
+    P -->|valid| R{Second pass<br/>optional}
+    R -->|drop| F
+    R -->|keep| H[Proposal · pending<br/>confidence stored]
+    H --> I{Reviewer}
+    I -->|approve| J[Applier<br/>safe_attributes as the reviewer]
+    I -->|reject| K[Rejected + reason code<br/>becomes an example]
+    J --> L[Audit: before / after]
+    L --> N[Revert while issue unchanged]
+    H --> O[Confidence floor]
+    O -->|below floor| I
+    O -->|at or above| J
+    K -.->|feeds next prompt| C2
+    L -.->|feeds next prompt| C2
 ```
 
 Every step is recorded in `sensei_runs` (the model call, with per-field
 outcomes) and `sensei_audit_entries` (what was proposed, applied, rejected,
 reverted or refused). An `issue_scheduled` rule enters the same pipeline from
 `ScheduledSweepJob`, which selects stale issues inside the rule's scope instead
-of waiting for a save. Full component, data-model and failure-mode reference:
+of waiting for a save. Rejections and applied changes come back as examples on
+the next analysis, so the instruction improves without being edited. Full
+component, data-model and failure-mode reference:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Feature matrix
@@ -122,6 +135,12 @@ of waiting for a save. Full component, data-model and failure-mode reference:
 | Manual trigger | *Analyze now* on the issue page, or `POST /projects/:id/sensei/analyze/:issue_id` |
 | Optional auto-apply | Limited to description, priority and assignee; anything touching subject, tracker or status always waits for a person |
 | Deduplication | An identical pending proposal from the same rule is skipped and recorded |
+| Confidence | Per-field 0–100% from the model; the pending queue is ordered by the lowest one |
+| Second pass | Optional extra call that drops changes the model will not defend |
+| Learning | Rejected and accepted proposals of the rule are replayed into the next prompt |
+| Classification | Tracker, category and priority rules can be routed to a cheaper model |
+| Semantic context | Optional embeddings find similar issues and possible duplicates (no database extension) |
+| Structured output | A JSON Schema per rule; providers that reject it fall back to `json_object`, then to none |
 
 **Governance**
 
@@ -143,7 +162,8 @@ of waiting for a save. Full component, data-model and failure-mode reference:
 | Retention | `redmine_sensei:prune`, plus a **Prune now** button with the last-prune time |
 | Model detection | Reads the provider's `/models` endpoint; typing a name always works |
 | Translations | Every string is a locale key; `redmine_sensei:locales` reports what a translation misses |
-| CI | GitHub Actions workflow, matrix over two Redmine branches and three Ruby versions |
+| CI | GitHub Actions workflow, matrix over two Redmine branches and three Ruby versions, plus the evaluation harness |
+| Evaluation harness | `redmine_sensei:evaluate` replays recorded model answers through the real pipeline |
 
 **Integration**
 
@@ -173,9 +193,7 @@ them.
 
 ## Installation
 
-Run every command from the Redmine root — the directory that contains `bin/rails`
-and `plugins/`. The plugin adds no gems, so `bundle install` is only needed if
-your bundle has never been installed.
+Requires Redmine 6.0 or newer. From the Redmine root:
 
 ```sh
 cd /path/to/redmine
@@ -204,7 +222,7 @@ RAILS_ENV=production bin/rails runner \
 Expected (for this release):
 
 ```
-1.4.2
+1.5.0
 ["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
 ```
 
@@ -251,6 +269,16 @@ Production is unaffected either way — it does not load `listen`.
 | Retention | 90 days | Used by `redmine_sensei:prune` and **Prune now** |
 | Scheduled batch limit | 50 | Analyses per scheduled sweep |
 | MCP endpoint | off | Enables `POST /sensei_mcp` |
+| Second-pass review | off | Extra call that drops changes the model no longer defends |
+| Fast model | — | Used only for classification rules (tracker, category, priority) |
+| Fallback model | — | Tried once on throttle, refusal or transport failure |
+| Auto-apply confidence floor | 0 (off) | Percent; auto-apply is refused below it |
+| Learn from past decisions | on | Puts this rule's rejected and accepted proposals in the prompt |
+| Semantic context | off | Embedding lookup for similar issues and duplicates |
+| Embedding model | — | Required by semantic context, e.g. `text-embedding-3-small` |
+| Similarity threshold | 0.80 | Cosine similarity below which a neighbour is ignored |
+| Similar issues shown | 5 | Neighbours pasted into the prompt and stored on the proposal |
+| Examples per kind | 5 | How many rejected and how many accepted proposals are pasted in |
 
 Prefer the environment variable for the key: Redmine stores settings in the
 database, where they end up in dumps and backups.
@@ -449,6 +477,9 @@ These are design limits, not benchmarks:
 | Reference labels per prompt field | 100 | constant |
 | Neighbouring issues per prompt | 5 | constant |
 | Comments per prompt | 5 | `max_prompt_journals` |
+| Past decisions per prompt | 5 rejected + 5 accepted | `feedback_example_limit` |
+| Embedding candidates per analysis | 500 issues | `Embedder::CACHE_ROWS` |
+| Neighbours per prompt | 5 | `similarity_examples` |
 | Provider timeout | 60 s | `request_timeout` |
 | Retries per call | 1 | 429/5xx only |
 
@@ -461,7 +492,7 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 25 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
 
 ```
-246 runs, 598 assertions, 0 failures, 0 errors, 0 skips
+274 runs, 654 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh

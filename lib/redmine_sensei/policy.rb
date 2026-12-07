@@ -102,6 +102,7 @@ module RedmineSensei
       when 'assigned_to_id' then normalise_assignee(value)
       when 'tracker_id' then normalise_tracker(value)
       when 'status_id' then normalise_status(value)
+      when 'category_id' then normalise_category(value)
       else [nil, 'unsupported field']
       end
     end
@@ -125,6 +126,20 @@ module RedmineSensei
 
       allowed = issue.project ? issue.project.assignable_users(issue.tracker).map(&:id) : []
       return [nil, "user #{id} cannot be assigned to this issue"] unless allowed.include?(id)
+
+      [id, nil]
+    end
+
+    # nil and '' both mean "no category", mirroring the assignee rule.
+    def normalise_category(value)
+      return [nil, nil] if value.nil? || value.to_s.strip.empty?
+
+      id = to_id(value)
+      return [nil, 'category_id must be an integer'] if id.nil?
+
+      project = issue.project
+      exists = project.present? && project.issue_categories.exists?(:id => id)
+      return [nil, "category #{id} does not belong to this project"] unless exists
 
       [id, nil]
     end

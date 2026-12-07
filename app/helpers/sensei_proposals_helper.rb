@@ -22,6 +22,11 @@ module SenseiProposalsHelper
       @sensei_lookup_cache[[field, value]] ||= Tracker.find_by(:id => value)&.name || "-"
     when 'status_id'
       @sensei_lookup_cache[[field, value]] ||= IssueStatus.find_by(:id => value)&.name || "-"
+    when 'category_id'
+      return l(:label_sensei_no_category) if value.nil?
+
+      @sensei_lookup_cache[[field, value]] ||= IssueCategory.find_by(:id => value)&.name || "-"
+
     else
       text = value.to_s
       truncate_text ? truncate(text, :length => 120) : text
@@ -50,6 +55,18 @@ module SenseiProposalsHelper
     return l(:label_sensei_empty_value) if stored.nil? || (stored.respond_to?(:empty?) && stored.empty?)
 
     sensei_value(proposal.issue, field, stored, truncate_text: truncate_text)
+  end
+
+  # A dash when the model did not report a number: absence is not certainty.
+  def sensei_confidence_label(proposal)
+    value = proposal.min_confidence
+    return content_tag(:span, '-', :class => 'sensei-confidence-missing') if value.nil?
+
+    css = 'sensei-confidence'
+    css += ' sensei-confidence--low' if value < 50
+    css += ' sensei-confidence--medium' if value >= 50 && value < 80
+    content_tag(:span, "#{value}%", :class => css,
+                :title => l(:label_sensei_confidence_info))
   end
 
   def sensei_field_label(field)

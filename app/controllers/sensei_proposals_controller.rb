@@ -31,8 +31,10 @@ class SenseiProposalsController < ApplicationController
     @proposal_pages = Paginator.new(@proposal_count, @limit, params['page'])
     @offset ||= @proposal_pages.offset
 
-    @proposals = scope.newest_first.includes(:rule, :issue)
-                       .limit(@limit).offset(@offset).to_a
+    # A pending queue is ordered by confidence so the most doubtful proposal is
+    # reviewed first; applied, rejected and reverted lists stay newest-first.
+    ordered = @status == 'pending' ? scope.order(:min_confidence => :asc, :created_at => :desc) : scope.newest_first
+    @proposals = ordered.includes(:rule, :issue).limit(@limit).offset(@offset).to_a
 
     respond_to do |format|
       format.html
@@ -226,6 +228,8 @@ class SenseiProposalsController < ApplicationController
       :status => proposal.status,
       :changes => proposal.changes,
       :rationale => proposal.rationale,
+      :confidence => proposal.confidence,
+      :min_confidence => proposal.min_confidence,
       :rejection_reason => proposal.rejection_reason,
       :rule => proposal.rule&.name,
       :created_at => proposal.created_at,

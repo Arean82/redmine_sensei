@@ -156,4 +156,53 @@ class SenseiLlmClientTest < ActiveSupport::TestCase
       bad.chat([{ :role => 'user', :content => 'hi' }])
     end
   end
+
+  def ok_body(model)
+    { 'model' => model, 'choices' => [{ 'message' => { 'content' => '{"changes":{}}' } }],
+      'usage' => { 'prompt_tokens' => 3, 'completion_tokens' => 2 } }.to_json
+  end
+
+  def test_falls_back_to_the_second_model_when_the_first_is_throttled
+    responses = [response(Net::HTTPTooManyRequests, 429, 'slow down'),
+                 response(Net::HTTPTooManyRequests, 429, 'slow down'),
+                 response(Net::HTTPSuccess, 200, ok_body('fallback-model'))]
+
+    result = client(responses).chat([{ :role => 'user', :content => 'hi' }],
+                                    :model => 'primary-model', :fallback_model => 'fallback-model')
+
+    assert_equal 'fallback-model', result.model
+    assert_equal 3, @http.requests.length
+  end
+
+  def test_a_configuration_error_is_not_retried_with_the_fallback
+    assert_raises(RedmineSensei::LlmClient::ConfigurationError) do
+      RedmineSensei::LlmClient.new({ 'endpoint' => '', 'model' => 'x' },
+                                   :api_key => '', :http_factory => ->(_uri) { @http })
+                             .chat([{ :role => 'user', :content => 'hi' }], :fallback_model => 'other')
+    end
+  end
+
+
+  def test_sends_a_json_schema_and_falls_back_to_json_object
+    schema = { 'type' => 'object' }
+    responses = [response(Net::HTTPBadRequest, 400, 'no structured outputs'),
+                 response(Net::HTTPSuccess, 200, ok_body('test-model'))]
+
+    client(responses).chat([{ :role => 'user', :content => 'hi' }], :schema => schema)
+
+    first = JSON.parse(@http.requests.first.body)
+    second = JSON.parse(@http.requests.last.body)
+    assert_equal 'json_schema', first['response_format']['type']
+    assert_equal 'json_object', second['response_format']['type']
+  end
+
+  def test_drops_response_format_when_the_provider_rejects_every_mode
+    responses = [response(Net::HTTPBadRequest, 400, 'no'),
+                 response(Net::HTTPSuccess, 200, ok_body('test-model'))]
+
+    client(responses).chat([{ :role => 'user', :content => 'hi' }])
+
+    assert_nil JSON.parse(@http.requests.last.body)['response_format']
+  end
+
 end

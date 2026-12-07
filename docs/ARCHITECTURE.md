@@ -12,6 +12,9 @@ happens when a step fails.
 | `RedmineSensei::AnalyzeIssueJob` | Runs every matching rule for one issue event. |
 | `RedmineSensei::ScheduledSweepJob` | Queues analysis for stale issues under `issue_scheduled` rules. |
 | `RedmineSensei::Analyzer` | Builds the prompt, calls the provider, validates the answer, stores a proposal. |
+| `RedmineSensei::ResponseSchema` | JSON Schema for one rule's answer: known keys, integer ids, enums for what exists. |
+| `RedmineSensei::Embedder` | Optional embeddings: caches vectors per issue, finds neighbours by cosine similarity. |
+| `RedmineSensei::Evaluation` | Replays recorded model answers through the pipeline; used by `rake redmine_sensei:evaluate` and CI. |
 | `RedmineSensei::Policy` | Deterministic filter between the model and the database. |
 | `RedmineSensei::LlmClient` | OpenAI-compatible HTTP client, retries, error mapping. |
 | `RedmineSensei::JsonReader` | Extracts the JSON object from a model reply. |
@@ -25,53 +28,130 @@ happens when a step fails.
 
 ## Request flow
 
-```
-User saves an issue
-        │
-        ▼
-IssuePatch (after_create_commit / after_update_commit)
-        │  RedmineSensei.dispatch_suppressed? stops loops
-        ▼
-Dispatcher.issue_saved
-        │  enabled? + event relevant? + an enabled rule exists?
-        ▼
-AnalyzeIssueJob.perform_later(issue_id, event)
-        │  ActiveJob: async in production, inline in test
-        ▼
-Analyzer per matching rule
-        │
-        ├── SenseiRun(status=running)
-        ├── LlmClient.chat(messages) ──► provider
-        ├── JsonReader.extract_object
-        ├── Policy.filter(changes)
-        │        ├── not whitelisted ──► rejected (dropped, recorded)
-        │        ├── invalid id/value ──► error   (no proposal)
-        │        └── equal to current ──► dropped
-        ├── SenseiProposal(status=pending)
-        ├── SenseiAuditEntry(action=proposed)
-        └── maybe auto-apply (safe fields only)
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User
+    participant R as Redmine
+    participant D as Dispatcher
+    participant J as AnalyzeIssueJob
+    participant A as Analyzer
+    participant P as Provider
+    participant Po as Policy
+    participant DB as sensei_*
+
+    U->>R: save issue
+    R->>D: after_create_commit / after_update_commit
+    D->>D: enabled? · suppressed? · relevant? · rule exists?
+    D->>J: perform_later(issue_id, event)
+    J->>A: one analysis per matching rule
+    A->>DB: SenseiRun(status=running)
+    A->>P: chat(messages, schema)
+    P-->>A: JSON (or an error, recorded as failed)
+    A->>Po: filter(changes)
+    Po-->>A: accepted / rejected / errors
+    A->>A: second pass (optional) → keep or drop
+    A->>DB: SenseiProposal(pending, confidence)
+    A->>DB: SenseiAuditEntry(proposed)
+    A->>DB: auto-apply? (safe fields, above the confidence floor)
 ```
 
-Review:
+Review and write:
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Rv as Reviewer
+    participant C as Controller
+    participant Ap as Applier
+    participant I as Issue
+    participant DB as sensei_*
+
+    Rv->>C: POST /sensei_proposals/:id/approve
+    C->>Ap: apply!(user: reviewer)
+    Ap->>DB: proposal pending? · issue exists?
+    Ap->>I: may the reviewer edit it?
+    Ap->>I: changed since the baseline?
+    alt changed
+        Ap->>DB: status = stale, nothing written
+    else unchanged
+        Ap->>I: safe_attributes = changes, save
+        Ap->>DB: status = applied, applied_payload, audit(applied)
+    end
 ```
-Reviewer opens the issue page or the proposals list
-        │
-        ▼
-POST /sensei_proposals/:id/approve
-        │
-        ▼
-Applier
-        ├── pending? ───────────────────────────── no  ──► error
-        ├── issue exists? ───────────────────────── no  ──► error
-        ├── user may edit this issue? ───────────── no  ──► ApplyError
-        ├── issue unchanged since proposal? ─────── no  ──► StaleError, status=stale
-        ├── with dispatch suppressed, as the reviewer:
-        │      issue.safe_attributes = changes
-        │      every field actually accepted? ───── no  ──► ApplyError (no partial write)
-        │      issue.save ───────────────────────── invalid ──► ApplyError
-        ├── proposal.status = applied, applied_payload = values after
-        └── SenseiAuditEntry(action=applied, before, after)
+
+Proposal lifetime:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: model + policy
+    pending --> applied: approve, issue unchanged
+    pending --> stale: issue edited first
+    pending --> rejected: reject with a reason
+    applied --> reverted: revert, issue unchanged
+    rejected --> [*]: pruned after retention
+    stale --> [*]: pruned after retention
+    reverted --> [*]
+```
+
+Data model:
+
+```mermaid
+erDiagram
+    sensei_rules ||--o{ sensei_proposals : "may produce"
+    sensei_rules ||--o{ sensei_runs : "records"
+    sensei_proposals ||--o{ sensei_audit_entries : "explains"
+    sensei_proposals }o--|| issue : "targets (logical, no FK)"
+    sensei_runs }o--|| issue : "targets (logical, no FK)"
+
+    sensei_rules {
+        int id PK
+        string name
+        int project_id "null = all projects"
+        string trigger_event
+        text allowed_fields "JSON array"
+        int daily_call_limit
+        int daily_token_limit
+        int stale_days
+        int cooldown_days
+        boolean enabled
+        boolean auto_apply
+        int author_id
+    }
+    sensei_proposals {
+        int id PK
+        int rule_id FK
+        int issue_id
+        int project_id
+        string status
+        text changes_payload
+        text baseline_payload
+        text applied_payload
+        text confidence_payload
+        int min_confidence
+        string rejection_reason
+        string model
+        int reviewed_by_id
+        datetime applied_on
+    }
+    sensei_runs {
+        int id PK
+        int rule_id FK
+        int issue_id
+        string status
+        string model
+        text details_payload
+        text error_message
+        datetime created_at
+    }
+    sensei_audit_entries {
+        int id PK
+        int proposal_id FK
+        int user_id
+        string action
+        text details_payload
+        datetime created_at
+    }
 ```
 
 ## Determinism boundary
@@ -124,6 +204,8 @@ supported databases.
 | `applied_payload` | text | JSON of values after the change |
 | `rationale` | text | Model's explanation |
 | `model`, `prompt_tokens`, `completion_tokens` | | Copied from the run |
+| `confidence_payload` | text | JSON: field name to percentage, as reported by the model |
+| `min_confidence` | integer | Lowest of those percentages, indexed so the queue is ordered in SQL |
 | `rejection_reason` | string(32) | `wrong_value`, `bad_wording`, `hallucinated`, `not_needed`, `other`, or `NULL` |
 | `reviewed_by_id`, `applied_by_id`, `reverted_by_id` | integer | Actors |
 | `applied_on`, `reverted_on` | datetime | |
@@ -244,6 +326,37 @@ unless `mcp_enabled` is on, refuses anonymous callers, and answers with JSON eve
 when unauthenticated so a client does not receive an HTML login page. Its
 internal method is named `dispatch_rpc` because `dispatch` is ActionController's
 own private entry point.
+
+## Semantic context
+
+Opt-in, and deliberately outside the database: vectors live in
+`sensei_embeddings` as JSON text, one row per issue and model, keyed on
+`updated_on` so an edited issue is re-embedded and an untouched one costs
+nothing. Similarity is cosine, computed in Ruby over at most 500 candidates in
+the same project, visible to the rule's author.
+
+Two uses, one lookup:
+
+- Open neighbours above the threshold are shown on the proposal as possible
+  duplicates, with their score. Sensei never creates a Redmine `duplicates`
+  relation by itself — that is a human decision with its own audit trail.
+- All neighbours above the threshold are pasted into the prompt as similar
+  issues, which is what makes the model answer in the vocabulary of this project.
+
+Every failure path is silent by design: no embedding model, no endpoint, a
+provider without `/embeddings`, mismatched dimensions or a network error all
+mean the analysis simply runs without semantic context.
+
+## Evaluation harness
+
+`redmine_sensei:evaluate` replays recorded model answers from a YAML file
+through the real pipeline — prompt assembly, policy, duplicate check, confidence,
+second pass — and asserts the outcome per case. It does not call a provider:
+every case carries the JSON a model once returned.
+
+That measures the deterministic half of the system, which is the half that
+breaks silently when the policy or the prompt scaffolding changes. Cases live in
+`test/fixtures/evaluation/cases.yml` and run in CI after the test suite.
 
 ## Deliberate non-goals
 

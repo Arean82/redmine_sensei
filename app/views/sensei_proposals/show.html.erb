@@ -14,6 +14,10 @@
   <p><label><%= l(:label_sensei_rule) %></label><%= @proposal.rule&.name || '-' %></p>
   <p><label><%= l(:label_sensei_model) %></label><%= @proposal.model || '-' %></p>
   <p><label><%= l(:label_sensei_created_at) %></label><%= format_time(@proposal.created_at) %></p>
+  <% if @proposal.min_confidence.present? %>
+    <p><label><%= l(:label_sensei_confidence) %></label><%= sensei_confidence_label(@proposal) %>
+      <em class="info"><%= l(:label_sensei_confidence_info) %></em></p>
+  <% end %>
   <% if @proposal.rejection_reason.present? %>
     <p><label><%= l(:label_sensei_rejection_reason) %></label>
       <%= l("sensei.rejection.#{@proposal.rejection_reason}", default: @proposal.rejection_reason) %></p>
@@ -24,6 +28,32 @@
   <fieldset class="box">
     <legend><%= l(:label_sensei_rationale) %></legend>
     <p><%= h(@proposal.rationale) %></p>
+  </fieldset>
+<% end %>
+
+<% if @proposal.similar.any? %>
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_possible_duplicates) %></legend>
+    <table class="list">
+      <thead>
+        <tr>
+          <th><%= l(:field_issue) %></th>
+          <th><%= l(:label_sensei_similarity) %></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @proposal.similar.each do |neighbour| %>
+          <tr>
+            <td>
+              <% related = Issue.find_by(:id => neighbour['issue_id']) %>
+              <%= related ? link_to_issue(related) : "##{neighbour['issue_id']}" %>
+            </td>
+            <td><%= neighbour['score'] %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    <em class="info"><%= l(:label_sensei_possible_duplicates_info) %></em>
   </fieldset>
 <% end %>
 

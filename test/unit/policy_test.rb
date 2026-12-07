@@ -157,4 +157,30 @@ class SenseiPolicyTest < ActiveSupport::TestCase
     assert_equal @issue.priority_id, baseline['priority_id']
     assert_equal @issue.subject, baseline['subject']
   end
+
+  def test_accepts_a_category_from_the_issues_project
+    category = IssueCategory.where(:project_id => @issue.project_id)
+                            .where.not(:id => @issue.category_id).first
+    skip 'no unused category fixture' if category.nil?
+
+    rule = SenseiRule.create!(:name => 'C', :trigger_event => 'issue_created',
+                              :instruction => 'x', :allowed_fields => %w[category_id])
+    result = RedmineSensei::Policy.new(@issue, rule).filter('category_id' => category.id)
+
+    assert_equal category.id, result.accepted['category_id']
+  end
+
+  def test_refuses_a_category_from_another_project
+    other = Project.where.not(:id => @issue.project_id).joins(:issue_categories).first
+    skip 'no second project with categories' if other.nil?
+
+    rule = SenseiRule.create!(:name => 'C', :trigger_event => 'issue_created',
+                              :instruction => 'x', :allowed_fields => %w[category_id])
+    result = RedmineSensei::Policy.new(@issue, rule)
+                                  .filter('category_id' => other.issue_categories.first.id)
+
+    assert_empty result.accepted
+    assert result.errors.any?
+  end
+
 end

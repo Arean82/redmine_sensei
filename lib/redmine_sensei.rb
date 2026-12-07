@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module RedmineSensei
-  VERSION = '1.4.2'
+  VERSION = '1.5.0'
 
   # Rails' thread-local store is per-thread and reset per test, unlike a class
   # variable, so a failed run can never leave the suppression flag stuck on for
@@ -10,7 +10,7 @@ module RedmineSensei
 
   # Fields a proposal may ever contain. Anything outside this list is dropped
   # before it reaches a model, so a hallucinated key cannot reach the database.
-  FIELDS = %w[subject description priority_id assigned_to_id tracker_id status_id].freeze
+  FIELDS = %w[subject description priority_id assigned_to_id tracker_id status_id category_id].freeze
 
   # Subset that a rule may auto-apply without human review: values that are
   # either free text or an id already validated against the project.
@@ -40,7 +40,17 @@ module RedmineSensei
     'daily_call_limit' => '0',
     'daily_token_limit' => '0',
     'scheduled_batch_limit' => '50',
-    'mcp_enabled' => '0'
+    'mcp_enabled' => '0',
+    'self_critique' => '0',
+    'model_fast' => '',
+    'model_fallback' => '',
+    'auto_apply_min_confidence' => '0',
+    'learn_from_feedback' => '1',
+    'feedback_example_limit' => '5',
+    'semantic_context' => '0',
+    'embedding_model' => '',
+    'similarity_threshold' => '0.80',
+    'similarity_examples' => '5'
   }.freeze
 
   # Reasons an analysis can be started outside an issue save. They are not rule
@@ -117,6 +127,81 @@ module RedmineSensei
 
     # Upper bound on issues analysed by one scheduled sweep, so a cron entry
     # cannot turn into an unbounded run.
+    # A second call that reviews the first answer before it becomes a proposal.
+    def self_critique?(source = settings)
+      source['self_critique'].to_s == '1'
+    end
+
+    # A cheaper model for classification rules, where the answer is a single id.
+    def fast_model(source = settings)
+      source['model_fast'].to_s.strip
+    end
+
+    # Tried once when the primary model refuses or the provider throttles.
+    def fallback_model(source = settings)
+      source['model_fallback'].to_s.strip
+    end
+
+    # Percent, 0 means no threshold. Auto-apply is refused below this.
+    def auto_apply_min_confidence(source = settings)
+      value = source['auto_apply_min_confidence'].to_s.strip
+      return 0 if value.empty?
+
+      number = Integer(value, 10)
+      number.negative? ? 0 : [number, 100].min
+    rescue ArgumentError
+      0
+    end
+
+    # Past decisions are shown to the model as examples: rejections as things
+    # not to repeat, approvals as the house style. On by default because it is
+    # the only feedback signal the plugin collects that a model can learn from.
+    def learn_from_feedback?(source = settings)
+      source['learn_from_feedback'].to_s == '1'
+    end
+
+    # How many past decisions of each kind are pasted into the prompt.
+    def feedback_example_limit(source = settings)
+      value = source['feedback_example_limit'].to_s.strip
+      return 5 if value.empty?
+
+      number = Integer(value, 10)
+      number.negative? ? 0 : [number, 20].min
+    rescue ArgumentError
+      5
+    end
+
+    # Semantic context is opt-in: it needs an embedding model and it sends issue
+    # text to the provider a second time.
+    def semantic_context?(source = settings)
+      source['semantic_context'].to_s == '1'
+    end
+
+    # Cosine similarity above which a neighbour is shown. 0..1, two decimals.
+    def similarity_threshold(source = settings)
+      value = Float(source['similarity_threshold'].to_s.strip)
+      value.clamp(0.0, 1.0)
+    rescue ArgumentError, TypeError
+      0.8
+    end
+
+    # How many neighbours are shown and used as examples.
+    def similarity_examples(source = settings)
+      value = source['similarity_examples'].to_s.strip
+      return 5 if value.empty?
+
+      number = Integer(value, 10)
+      number.negative? ? 0 : [number, 20].min
+    rescue ArgumentError
+      5
+    end
+
+    # True when a rule only proposes ids that classification can settle.
+    def classification_rule?(rule)
+      fields = rule.allowed_fields
+      fields.any? && (fields - %w[tracker_id category_id priority_id]).empty?
+    end
+
     def scheduled_batch_limit(source = settings)
       positive_integer(source['scheduled_batch_limit'], 50)
     end

@@ -1,6 +1,6 @@
 # Redmine Sensei — User Manual
 
-Version 1.4.2 · Redmine 6.0+ · MIT
+Version 1.5.0 · Redmine 6.0+ · MIT
 
 This manual is for the people who use Sensei day to day: the administrator who
 sets it up, the reviewer who decides what to apply, and the project manager who
@@ -85,6 +85,16 @@ Every step lands in a table:
 | Endpoint | empty | Base URL of an OpenAI-compatible API, for example `https://api.example.com/v1`. |
 | API key | empty | Sent as `Authorization: Bearer`. Leave empty to use the `REDMINE_SENSEI_API_KEY` environment variable instead, which keeps the key out of the database. |
 | Model | empty | Model name. Press **Detect models** to list what the provider reports. |
+| Fast model | empty | Optional. Used only for classification rules, where the answer is a tracker, category or priority id. Leave empty to use the main model everywhere. |
+| Fallback model | empty | Optional. Tried once when the main model is throttled, refuses, or the connection fails. The run records which model answered. |
+| Learn from past decisions | on | Put this rule's rejected and accepted proposals in the prompt, with the reason attached |
+| Semantic context | off | Embedding lookup for similar issues and possible duplicates |
+| Embedding model | empty | Required by semantic context, for example `text-embedding-3-small` |
+| Similarity threshold | 0.80 | Cosine similarity below which a neighbour is ignored |
+| Similar issues shown | 5 | Neighbours pasted into the prompt and stored on the proposal |
+| Examples per kind | 5 | How many rejected and how many accepted proposals are pasted in |
+| Second-pass review | off | Asks the model a second time which of its own changes it still defends, and drops the rest before you see them. Costs one extra call per proposal. |
+| Auto-apply confidence floor | 0 (off) | Percent. Auto-apply is refused when the model's lowest confidence for that proposal is below this number; the proposal then waits for a person. |
 | Temperature | 0.2 | Lower is more literal. Sensei wants literal. |
 | Request timeout | 60 | Seconds before a call is abandoned and recorded as failed. |
 | Max pending proposals | 3 | Per issue. Above this, analysis is skipped rather than piling up review work. |
@@ -110,7 +120,69 @@ project menu entry, the issue page block and every rule scoped to that project
 stay inactive. A rule with no project applies to every project that enabled the
 module.
 
-### 4.3 Your first rule, end to end
+### 4.3 Model routing and the second pass
+
+Two optional settings change how the model is asked, not what it may write.
+
+**Fast model.** A classification rule — one whose fields are only tracker,
+category and priority — is answered with a single id, so it does not need the
+expensive model. Set **Fast model** and those rules use it; rules that write text
+ignore it. The run still records which model answered.
+
+**Fallback model.** When the main model is throttled (429), refuses, or the
+connection fails, Sensei tries the fallback model once. A wrong endpoint or key is
+never retried with a second model, because that would only fail twice. The run's
+**Model** column shows which one answered.
+
+**Second-pass review.** With it on, a second call shows the model its own proposed
+changes and asks which it still defends; the rest are dropped before they reach
+your queue. It fails open: if the second call errors or answers something
+unparseable, the original proposal is kept, because the policy has already
+validated it. It costs one extra request per proposal, so it is off by default.
+
+### 4.4 Learning from past decisions
+
+Every rejection you record carries a reason code, and every approval is the team
+saying "yes, this is right". Sensei puts those decisions back into the prompt:
+
+```
+How a reviewer judged this rule before:
+- REJECTED (hallucinated): {"priority_id":6}
+- ACCEPTED: {"priority_id":5}
+```
+
+That is the cheapest quality improvement available: a rejection marked
+*hallucinated* teaches the model what this project does not consider real, and an
+acceptance teaches house style, without anyone editing the instruction. The
+**Examples per kind** setting caps how many of each are pasted in; 0 turns the
+block off while leaving the setting enabled. Turn **Learn from past decisions**
+off entirely if you would rather the model saw nothing but the current issue.
+
+Only the rule's own history is used, never another rule's, and only the field
+values — never the issue text of the proposals it came from.
+
+### 4.5 Semantic context and possible duplicates
+
+Turn on **Semantic context** and set an **Embedding model** and Sensei will, for
+each analysis, ask the provider to embed the issue and compare it with up to 500
+other issues in the same project that the rule's author may see.
+
+- Neighbours above the **Similarity threshold** appear on the proposal under
+  **Possibly related issues**, with their score. Sensei does not create a
+  Redmine duplicate relation — that is your decision, with its own audit trail.
+- The same neighbours go into the prompt, which is what makes the model answer
+  in the vocabulary of this project instead of generic English.
+
+Vectors are cached per issue and refreshed when the issue changes, so an
+untouched issue costs nothing after the first analysis. Nothing here needs a
+database extension, and every failure — no model, no endpoint, a provider
+without `/embeddings`, a network error — simply means the analysis runs without
+semantic context.
+
+A threshold of 0.80 is a reasonable start; raise it towards 0.90 if you see
+unrelated issues being suggested.
+
+### 4.6 Your first rule, end to end
 
 1. **Administration → Plugins → Redmine Sensei → Configure**: set endpoint, key,
    model; tick **Enabled**; save.
@@ -156,6 +228,16 @@ A rule must allow at least one field; the form refuses to save otherwise.
   them, and a model cannot be trusted to.
 - Keep it short. Long instructions drift.
 
+### 5.2 Classification rules
+
+A rule that only allows **Tracker**, **Category** and **Priority** is a
+classification rule: the answer is one id per field, with nothing written. Point
+**Fast model** at a cheap model and this becomes the lowest-cost automation in the
+plugin — the one worth running on every new issue.
+
+Category ids are validated against the issue's own project, so a category from
+another project is refused rather than written.
+
 ## 6. The proposal screen
 
 **Redmine Sensei → Proposals**, also reachable from the project menu.
@@ -167,16 +249,18 @@ A rule must allow at least one field; the form refuses to save otherwise.
 | Rule | Which rule produced it. |
 | Proposed changes | The field labels; the link opens the proposal. |
 | Status | `pending`, `applied`, `rejected`, `reverted`, `stale`. |
+| Confidence | The model's lowest confidence for that proposal. A dash means it reported none. The pending queue is ordered lowest first, so the most doubtful proposal is at the top. |
 | Created | When the model proposed it. |
 
 The status filter at the top right switches the list and re-queries on change.
 
 Opening a proposal shows:
 
-- **Overview** — issue, rule, model, creation time, and the rejection reason if
-  there is one.
+- **Overview** — issue, rule, model, creation time, the model's lowest confidence,
+  and the rejection reason if there is one.
 - **Rationale** — the model's explanation, in its own words.
-- **Changes** — one row per field: the value now, and the value proposed.
+- **Changes** — one row per field: the value now, the value proposed, and the
+  model's confidence for that field as a percentage.
 - **Decision** — approve with an optional note, reject with a reason, or revert
   when applied.
 - **Audit log** — every action on this proposal, who did it, when, and the JSON
@@ -402,6 +486,7 @@ it.
 | `rake redmine_sensei:triage` | Queue the scheduled sweep. The cron entry point. |
 | `rake redmine_sensei:prune` | Delete diagnostics and never-applied proposals older than the retention setting. |
 | `rake redmine_sensei:locales LOCALE=de VERBOSE=1` | Report which translation keys a locale still misses. |
+| `rake redmine_sensei:evaluate` | Replay recorded model answers through the real pipeline and report per-case pass/fail. Runs in CI. |
 
 Prune is destructive for diagnostics only: it deletes runs and proposals that
 were never applied. Applied proposals and their audit entries are kept, because

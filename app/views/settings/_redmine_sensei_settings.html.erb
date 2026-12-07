@@ -47,6 +47,18 @@
   </p>
 
   <p>
+    <label for="settings_model_fast"><%= l(:label_sensei_model_fast) %></label>
+    <%= text_field_tag 'settings[model_fast]', settings['model_fast'], :size => 40 %>
+    <em class="info"><%= l(:label_sensei_model_fast_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_model_fallback"><%= l(:label_sensei_model_fallback) %></label>
+    <%= text_field_tag 'settings[model_fallback]', settings['model_fallback'], :size => 40 %>
+    <em class="info"><%= l(:label_sensei_model_fallback_info) %></em>
+  </p>
+
+  <p>
     <label for="settings_temperature"><%= l(:label_sensei_temperature) %></label>
     <%= text_field_tag 'settings[temperature]', settings['temperature'], :size => 5 %>
   </p>
@@ -85,6 +97,54 @@
   </p>
 
   <hr>
+
+  <p>
+    <label for="settings_self_critique"><%= l(:label_sensei_self_critique) %></label>
+    <%= check_box_tag 'settings[self_critique]', '1', settings['self_critique'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_self_critique_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_auto_apply_min_confidence"><%= l(:label_sensei_auto_apply_min_confidence) %></label>
+    <%= text_field_tag 'settings[auto_apply_min_confidence]', settings['auto_apply_min_confidence'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_auto_apply_min_confidence_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_learn_from_feedback"><%= l(:label_sensei_learn_from_feedback) %></label>
+    <%= check_box_tag 'settings[learn_from_feedback]', '1', settings['learn_from_feedback'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_learn_from_feedback_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_feedback_example_limit"><%= l(:label_sensei_feedback_example_limit) %></label>
+    <%= text_field_tag 'settings[feedback_example_limit]', settings['feedback_example_limit'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_feedback_example_limit_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_semantic_context"><%= l(:label_sensei_semantic_context) %></label>
+    <%= check_box_tag 'settings[semantic_context]', '1', settings['semantic_context'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_semantic_context_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_embedding_model"><%= l(:label_sensei_embedding_model) %></label>
+    <%= text_field_tag 'settings[embedding_model]', settings['embedding_model'], :size => 40 %>
+    <em class="info"><%= l(:label_sensei_embedding_model_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_similarity_threshold"><%= l(:label_sensei_similarity_threshold) %></label>
+    <%= text_field_tag 'settings[similarity_threshold]', settings['similarity_threshold'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_similarity_threshold_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_similarity_examples"><%= l(:label_sensei_similarity_examples) %></label>
+    <%= text_field_tag 'settings[similarity_examples]', settings['similarity_examples'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_similarity_examples_info) %></em>
+  </p>
 
   <p>
     <label for="settings_daily_call_limit"><%= l(:label_sensei_daily_call_limit) %></label>

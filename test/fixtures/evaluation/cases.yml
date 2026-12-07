@@ -1,0 +1,61 @@
+# Recorded model answers replayed through the real pipeline.
+# Each case: an issue, the JSON a model returned, and what must come out.
+- name: accepts a valid priority change
+  issue_id: 1
+  instruction: Raise the priority of blockers.
+  allowed_fields: [priority_id]
+  response:
+    changes:
+      priority_id: 5
+    rationale: A blocker should not sit at low priority.
+    confidence:
+      priority_id: 0.9
+  expect:
+    proposal_status: pending
+    fields: [priority_id]
+    min_confidence: 80
+
+- name: drops a field the rule does not allow
+  issue_id: 1
+  instruction: Only touch the priority.
+  allowed_fields: [priority_id]
+  response:
+    changes:
+      priority_id: 5
+      status_id: 5
+    rationale: Also closing it.
+    confidence:
+      priority_id: 0.8
+  expect:
+    proposal_status: pending
+    fields: [priority_id]
+
+- name: refuses a value that does not exist
+  issue_id: 1
+  instruction: Raise the priority.
+  allowed_fields: [priority_id]
+  response:
+    changes:
+      priority_id: 999999
+    rationale: Invented id.
+  expect:
+    proposal_status: none
+
+- name: proposes nothing when the model is empty
+  issue_id: 1
+  instruction: Do nothing useful.
+  allowed_fields: [priority_id]
+  response:
+    changes: {}
+    rationale: Nothing to change.
+  expect:
+    proposal_status: none
+
+- name: refuses a non JSON answer
+  issue_id: 1
+  instruction: Raise the priority.
+  allowed_fields: [priority_id]
+  response:
+    text: "I would raise the priority to urgent."
+  expect:
+    proposal_status: none

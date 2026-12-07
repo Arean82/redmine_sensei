@@ -16,13 +16,28 @@ class SenseiAnalyzerTest < ActiveSupport::TestCase
       @configured
     end
 
-    def chat(messages)
+    attr_reader :models
+    attr_reader :schemas
+
+    def embed(_text, model:)
+      [1.0, 0.0, 0.0]
+    end
+
+    def chat(messages, model: nil, fallback_model: nil, schema: nil)
       @calls << messages
+      @schemas ||= []
+      @schemas << schema
+      @models ||= []
+      @models << model
+      content = @extra_content && @calls.length > 1 ? @extra_content : @content
       RedmineSensei::LlmClient::Response.new(
-        :content => @content, :model => 'fake-model',
+        :content => content, :model => model || 'fake-model',
         :prompt_tokens => 11, :completion_tokens => 7, :latency_ms => 42
       )
     end
+
+    # Answer of the second (critique) call, when the test sets one.
+    attr_writer :extra_content
   end
 
   def setup
@@ -259,4 +274,143 @@ class SenseiAnalyzerTest < ActiveSupport::TestCase
     assert_includes prompt, 'priority_id:'
     assert_not_includes prompt, 'status_id:'
   end
+
+  def with_settings(values)
+    previous = Setting['plugin_redmine_sensei']
+    Setting['plugin_redmine_sensei'] = (previous || {}).merge(values)
+    yield
+  ensure
+    Setting['plugin_redmine_sensei'] = previous || {}
+  end
+
+  def test_stores_confidence_as_percentages_and_the_lowest_one
+    proposal, = analyze('{"changes": {"priority_id": 5}, "rationale": "x", "confidence": {"priority_id": 0.72}}')
+
+    assert_equal 72, proposal.min_confidence
+    assert_equal 72, proposal.confidence_for('priority_id')
+  end
+
+  def test_ignores_confidence_for_fields_that_were_not_accepted
+    proposal, = analyze('{"changes": {"priority_id": 5}, "rationale": "x", "confidence": {"status_id": 0.1}}')
+
+    assert_nil proposal.min_confidence
+    assert_equal({}, proposal.confidence)
+  end
+
+  def test_second_pass_drops_a_change_the_model_no_longer_defends
+    with_settings('self_critique' => '1') do
+      client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+      client.extra_content = '{"keep": []}'
+      proposal = RedmineSensei::Analyzer.new(:rule => @rule, :issue => @issue, :client => client).call
+
+      assert_nil proposal
+      assert_equal 2, client.calls.length
+    end
+  end
+
+  def test_second_pass_keeps_what_it_defends
+    with_settings('self_critique' => '1') do
+      client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+      client.extra_content = '{"keep": ["priority_id"]}'
+      proposal = RedmineSensei::Analyzer.new(:rule => @rule, :issue => @issue, :client => client).call
+
+      assert proposal
+      assert_equal ['priority_id'], proposal.changes.keys
+    end
+  end
+
+  def test_classification_rule_uses_the_fast_model
+    @rule.update!(:allowed_fields => %w[priority_id tracker_id])
+    client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    with_settings('model_fast' => 'cheap-model') do
+      RedmineSensei::Analyzer.new(:rule => @rule.reload, :issue => @issue, :client => client).call
+    end
+
+    assert_equal 'cheap-model', client.models.first
+  end
+
+  def test_a_rule_that_writes_text_is_not_routed_to_the_fast_model
+    @rule.update!(:allowed_fields => %w[priority_id description])
+    client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    with_settings('model_fast' => 'cheap-model') do
+      RedmineSensei::Analyzer.new(:rule => @rule.reload, :issue => @issue, :client => client).call
+    end
+
+    assert_nil client.models.first
+  end
+
+  def test_auto_apply_is_refused_below_the_confidence_floor
+    @rule.update!(:allowed_fields => %w[priority_id], :auto_apply => true, :author_id => 1)
+
+    with_settings('auto_apply_min_confidence' => '90') do
+      proposal, = analyze('{"changes": {"priority_id": 5}, "rationale": "x", "confidence": {"priority_id": 0.4}}')
+      assert_equal 'pending', proposal.reload.status
+    end
+  end
+
+
+  def test_rejected_and_accepted_examples_reach_the_prompt
+    SenseiProposal.create!(:rule => @rule, :issue => @issue, :project_id => @issue.project_id,
+                           :status => 'rejected', :rejection_reason => 'hallucinated',
+                           :changes => { 'priority_id' => 6 }, :baseline => {})
+    SenseiProposal.create!(:rule => @rule, :issue => Issue.find(2),
+                           :project_id => Issue.find(2).project_id,
+                           :status => 'applied', :changes => { 'priority_id' => 5 }, :baseline => {})
+
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    prompt = client.calls.first.last[:content]
+
+    assert_includes prompt, 'REJECTED (hallucinated)'
+    assert_includes prompt, 'ACCEPTED'
+  end
+
+  def test_feedback_can_be_switched_off
+    SenseiProposal.create!(:rule => @rule, :issue => @issue, :project_id => @issue.project_id,
+                           :status => 'rejected', :rejection_reason => 'other',
+                           :changes => { 'priority_id' => 6 }, :baseline => {})
+
+    with_settings('learn_from_feedback' => '0') do
+      _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+      refute_includes client.calls.first.last[:content], 'REJECTED'
+    end
+  end
+
+  def test_the_request_carries_a_schema_for_the_allowed_fields
+    client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    schema = RedmineSensei::ResponseSchema.for(@rule, @issue)
+
+    assert_equal %w[priority_id], schema['properties']['changes']['properties'].keys
+    assert_equal 'integer', schema['properties']['changes']['properties']['priority_id']['type']
+    client
+  end
+
+  def test_schema_enumerates_the_priorities_that_exist
+    schema = RedmineSensei::ResponseSchema.for(@rule, @issue)
+    priority = schema['properties']['changes']['properties']['priority_id']
+
+    assert_includes priority['enum'], IssuePriority.active.first.id
+  end
+
+
+  def test_semantic_context_adds_neighbours_and_records_the_scores
+    with_settings('semantic_context' => '1', 'embedding_model' => 'embed-small',
+                  'similarity_threshold' => '0.5', 'endpoint' => 'https://api.example.com/v1',
+                  'api_key' => 'secret') do
+      proposal, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+      prompt = client.calls.first.last[:content]
+
+      assert_includes prompt, 'similar subject and description'
+      assert proposal.similar.any?
+      assert_operator proposal.similar.first['score'].to_f, :>=, 0.5
+    end
+  end
+
+  def test_semantic_context_is_off_by_default
+    _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    refute_includes client.calls.first.last[:content], 'similar subject and description'
+  end
+
 end

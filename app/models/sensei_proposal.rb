@@ -29,6 +29,41 @@ class SenseiProposal < ActiveRecord::Base
   scope :newest_first, -> { order(:created_at => :desc) }
   scope :for_project, ->(project) { where(:project_id => project.id) }
 
+  # Percent per field, 0..100. Missing means the model did not say, which is
+  # different from "unsure": the queue shows a dash rather than a zero.
+  def confidence
+    return {} if confidence_payload.blank?
+
+    parsed = JSON.parse(confidence_payload)
+    parsed.is_a?(Hash) ? parsed : {}
+  rescue JSON::ParserError
+    {}
+  end
+
+  def confidence=(value)
+    self[:confidence_payload] = value.to_json
+  end
+
+  def confidence_for(field)
+    value = confidence[field.to_s]
+    value.nil? ? nil : value.to_i
+  end
+
+  # Candidate duplicates found by embedding similarity: [{issue_id, score}].
+  # Sensei shows them, it never creates a Redmine relation by itself.
+  def similar
+    return [] if similar_payload.blank?
+
+    parsed = JSON.parse(similar_payload)
+    parsed.is_a?(Array) ? parsed : []
+  rescue JSON::ParserError
+    []
+  end
+
+  def similar=(value)
+    self[:similar_payload] = value.to_a.to_json
+  end
+
   def pending?
     status == 'pending'
   end

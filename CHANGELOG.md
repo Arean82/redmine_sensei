@@ -21,6 +21,64 @@ commit.
 
 Nothing yet.
 
+## [1.5.0] - 2026-12-07
+
+### Added
+
+- **Per-field confidence.** The model now returns a 0–1 confidence for every
+  field it proposes. It is stored as percentages, shown next to each change, and
+  the pending queue is ordered by the lowest one, so the most doubtful proposal
+  is reviewed first. `min_confidence` is an indexed column, so the ordering is
+  done in SQL rather than after pagination.
+- **Second-pass review** (`self_critique`, off by default). A second call asks the
+  model which of its own changes it still defends and drops the rest before a
+  person sees them. It fails open: if the second call errors or returns
+  something unparseable, the original answer is kept, because `Policy` has
+  already validated it.
+- **Model routing and fallback.** `model_fast` is used for classification rules —
+  those whose whitelist contains only `tracker_id`, `category_id` and
+  `priority_id` — and ignored for rules that write text. `model_fallback` is tried
+  once when the first model throttles, refuses, or the connection fails; a
+  configuration error is never retried with a second model. The run records which
+  model answered.
+- **Auto-apply confidence floor.** `auto_apply_min_confidence` refuses auto-apply
+  when the proposal's lowest confidence is below the threshold and records
+  `auto_apply_deferred` in the audit trail. The proposal waits for a person.
+- **Classification fields.** `category_id` joins the addressable fields, validated
+  against the issue's own project categories, with the project's categories sent
+  in the prompt as a reference list.
+
+- **Learn from past decisions.** Each rule's rejected proposals are sent back as
+  negative examples with the reviewer's reason code attached, and its accepted
+  proposals as positive ones. This is the only feedback signal the plugin
+  collects that a model can use, and it improves output without editing the
+  instruction. `learn_from_feedback` switches it off; `feedback_example_limit`
+  caps how many of each kind are pasted in.
+- **Structured output per rule.** The request now carries a JSON Schema built
+  from the rule: known keys only, integers for id fields, and enums for the
+  priorities, trackers, statuses, assignees, categories and custom-field values
+  that exist right now. Providers that do not implement structured outputs
+  reject it and the client degrades — schema, then `json_object`, then no format
+  at all — so nothing breaks. `Policy` still validates every value.
+
+- **Semantic context** (off by default). With an embedding model configured, the
+  issue is embedded and compared with up to 500 issues of the same project:
+  neighbours above the threshold are pasted into the prompt and shown on the
+  proposal as possible duplicates, with their score. Vectors are cached in the
+  new `sensei_embeddings` table as JSON, so no database extension is required,
+  and every failure path degrades to no semantic context.
+- **Evaluation harness.** `rake redmine_sensei:evaluate` replays recorded model
+  answers from `test/fixtures/evaluation/cases.yml` through the real pipeline —
+  prompt, policy, duplicate check, confidence, second pass — and reports per-case
+  pass/fail. CI runs it after the test suite, so a change that silently alters
+  behaviour fails before release.
+
+### Changed
+
+- The system prompt asks for three keys instead of two: `changes`, `rationale`
+  and `confidence`.
+- The proposals REST payload now carries `confidence` and `min_confidence`.
+
 ## [1.4.2] - 2026-12-07
 
 ### Added
@@ -67,7 +125,7 @@ Nothing yet.
 - **Repository packaging**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, a root
   `SECURITY.md` (pointing at `docs/SECURITY.md` rather than duplicating it),
   issue and pull-request templates under `.github/`, a CI status badge, and
-  `docs/release-notes/1.4.2.md` as the published release body.
+  `docs/release-notes/1.5.0.md` as the published release body.
 
 ### Changed
 

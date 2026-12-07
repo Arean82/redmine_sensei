@@ -62,4 +62,25 @@ namespace :redmine_sensei do
 
     puts "redmine_sensei: queued the scheduled sweep (cap #{limit} analyses)"
   end
+
+  desc 'Replay recorded model answers through the pipeline (CASES=path, default test/fixtures/evaluation/cases.yml)'
+  task :evaluate => :environment do
+    path = ENV['CASES'].to_s.strip
+    path = Rails.root.join('plugins', 'redmine_sensei', 'test', 'fixtures',
+                           'evaluation', 'cases.yml').to_s if path.empty?
+
+    unless File.file?(path)
+      warn "no such cases file: #{path}"
+      exit 1
+    end
+
+    results = RedmineSensei::Evaluation.new(path).run
+    results.each do |result|
+      puts format('%-40s %s  %s', result.name, result.passed ? 'PASS' : 'FAIL', result.detail)
+    end
+
+    failures = results.count { |result| !result.passed }
+    puts "#{results.length} cases, #{failures} failed"
+    exit(failures.zero? ? 0 : 1)
+  end
 end

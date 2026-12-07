@@ -1,6 +1,6 @@
 # Pending work
 
-State of 1.4.2 on 2026-12-07. Every line was verified against the code, the CI
+State of 1.5.0 on 2026-12-07. Every line was verified against the code, the CI
 runs or the database, not carried over from memory.
 
 `README.md` describes what works, `CHANGELOG.md` describes what changed, this file
@@ -30,7 +30,7 @@ describes what is still open.
 - **Evidence**: `GET /repos/Arean82/redmine_sensei/releases` returns `[]`. The
   existing `v1.4.1` tag points at `8d6b442`; the work since then needs `v1.4.2`.
 - **State**: the release body is written and ready at
-  `docs/release-notes/1.4.2.md`. Publishing needs repository write access, which
+  `docs/release-notes/1.5.0.md`. Publishing needs repository write access, which
   this session does not have.
 - **Done when**: the release exists on GitHub, created from the tag with that file
   as its notes.

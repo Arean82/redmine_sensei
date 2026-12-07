@@ -52,28 +52,92 @@ module RedmineSensei
       endpoint.present? && api_key.present? && model.present?
     end
 
-    def chat(messages)
+    # model:          overrides the configured model for this call (routing).
+    # fallback_model: tried once when the first model refuses, throttles or the
+    #                 transport fails. A configuration error is never retried:
+    #                 a wrong endpoint or key is not fixed by a second model.
+    def chat(messages, model: nil, fallback_model: nil, schema: nil)
       ensure_configured!
+
+      candidates = [model.presence || self.model]
+      candidates << fallback_model.to_s.strip if fallback_model.present?
+
+      last_error = nil
+      candidates.uniq.each do |candidate|
+        begin
+          return perform(messages, candidate, schema)
+        rescue ResponseError, TransportError => e
+          last_error = e
+          Rails.logger.warn("redmine_sensei: model #{candidate} failed: #{e.message}")
+        end
+      end
+
+      raise last_error
+    end
+
+    # Embeddings endpoint. Returns an array of floats, or nil when the provider
+    # does not implement it. Never raises for a missing feature: semantic context
+    # is an optional enhancement, not a requirement.
+    def embed(text, model:)
+      return nil if text.to_s.strip.length < 3
+
+      uri = URI.parse(embedding_url)
+      ensure_supported_scheme!(uri)
+      request = Net::HTTP::Post.new(uri.request_uri)
+      request['Content-Type'] = 'application/json'
+      request['Authorization'] = "Bearer #{api_key}"
+      request.body = { :model => model, :input => text }.to_json
+
+      response = http_for(uri).request(request)
+      return nil unless response.is_a?(Net::HTTPSuccess)
+
+      parsed = JSON.parse(response.body.to_s)
+      values = parsed.dig('data', 0, 'embedding')
+      values.is_a?(Array) ? values.map(&:to_f) : nil
+    rescue StandardError => e
+      Rails.logger.warn("redmine_sensei: embeddings unavailable: #{e.class}: #{e.message}")
+      nil
+    end
+
+    def embedding_url
+      self.class.embedding_url(endpoint)
+    end
+
+    def self.embedding_url(endpoint)
+      uri = URI.parse(endpoint.to_s)
+      path = uri.path.to_s
+      path = "#{path.chomp('/')}/embeddings" unless path.end_with?('/embeddings')
+      uri.path = path
+      uri.to_s
+    rescue URI::InvalidURIError
+      endpoint.to_s
+    end
+
+    private
+
+    def perform(messages, model_name, schema)
       uri = URI.parse(endpoint)
       ensure_supported_scheme!(uri)
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      response = send_with_retries(uri, messages, :json_mode => true)
-      if json_mode_rejected?(response)
-        Rails.logger.info('redmine_sensei: provider rejected response_format, retrying without it')
-        response = send_with_retries(uri, messages, :json_mode => false)
+      response = nil
+      modes(schema).each do |mode|
+        response = send_with_retries(uri, messages, model_name, mode, schema)
+        # :none is the last resort: whatever it returns is the answer, including
+        # an error, which interpret turns into the provider's message.
+        break if mode == :none || !json_mode_rejected?(response)
+
+        Rails.logger.info("redmine_sensei: provider rejected #{mode}, retrying with a looser format")
       end
       latency = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
 
-      interpret(response, latency)
+      interpret(response, latency, model_name)
     rescue URI::InvalidURIError
       raise ConfigurationError, 'Sensei endpoint is not a valid URL'
     rescue Timeout::Error, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::EADDRNOTAVAIL,
            SocketError, OpenSSL::SSL::SSLError, EOFError, IOError => e
       raise TransportError, "#{e.class}: #{e.message}"
     end
-
-    private
 
     def ensure_configured!
       return if configured?
@@ -88,11 +152,15 @@ module RedmineSensei
       raise ConfigurationError, 'Sensei endpoint must be an absolute http or https URL'
     end
 
-    def send_with_retries(uri, messages, json_mode:)
+    def modes(schema)
+      schema ? [:json_schema, :json_object, :none] : [:json_object, :none]
+    end
+
+    def send_with_retries(uri, messages, model_name, mode, schema)
       attempts = 0
       loop do
         attempts += 1
-        response = request_once(uri, messages, json_mode)
+        response = request_once(uri, messages, model_name, mode, schema)
         return response unless retryable?(response) && attempts < MAX_ATTEMPTS
 
         @sleeper.call(RETRY_DELAY)
@@ -100,11 +168,11 @@ module RedmineSensei
       end
     end
 
-    def request_once(uri, messages, json_mode)
+    def request_once(uri, messages, model_name, mode, schema)
       request = Net::HTTP::Post.new(URI.parse(completions_url).request_uri)
       request['Content-Type'] = 'application/json'
       request['Authorization'] = "Bearer #{api_key}"
-      request.body = body(messages, json_mode)
+      request.body = body(messages, mode, model_name, schema)
       http_for(uri).request(request)
     end
 
@@ -118,17 +186,28 @@ module RedmineSensei
       http
     end
 
-    def body(messages, json_mode)
+    def body(messages, mode, model_name, schema)
       payload = {
-        :model => model,
+        :model => model_name,
         :messages => messages,
         :temperature => temperature
       }
-      payload[:response_format] = { :type => 'json_object' } if json_mode
+      response_format = format_for(mode, schema)
+      payload[:response_format] = response_format if response_format
       payload.to_json
     end
 
-    def interpret(response, latency)
+    def format_for(mode, schema)
+      case mode
+      when :json_schema
+        { :type => 'json_schema',
+          :json_schema => { :name => 'sensei_changes', :strict => false, :schema => schema } }
+      when :json_object
+        { :type => 'json_object' }
+      end
+    end
+
+    def interpret(response, latency, model_name)
       unless response.is_a?(Net::HTTPSuccess)
         return raise ResponseError, "provider returned HTTP #{response.code}: #{preview(response.body)}"
       end
@@ -140,7 +219,7 @@ module RedmineSensei
       usage = body['usage'] || {}
       Response.new(
         :content => content,
-        :model => body['model'] || model,
+        :model => body['model'] || model_name,
         :prompt_tokens => usage['prompt_tokens'],
         :completion_tokens => usage['completion_tokens'],
         :latency_ms => latency
