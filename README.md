@@ -109,7 +109,7 @@ reference.
 ## Installation
 
 ```sh
-cd /path/to/redmine
+cd $REDMINE_HOME # (cd /path/to/redmine — Redmine installation path)
 git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei
 bundle install
 bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
@@ -124,7 +124,7 @@ Without git, download the release archive from
 ## Upgrade
 
 ```sh
-cd /path/to/redmine
+cd $REDMINE_HOME # (cd /path/to/redmine — Redmine installation path)
 git -C plugins/redmine_sensei pull
 bundle exec rake redmine:plugins:migrate NAME=redmine_sensei RAILS_ENV=production
 ```
@@ -135,7 +135,7 @@ stored values are not touched.
 ## Uninstall
 
 ```sh
-cd /path/to/redmine
+cd $REDMINE_HOME # (cd /path/to/redmine — Redmine installation path)
 bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0 RAILS_ENV=production
 rm -rf plugins/redmine_sensei
 ```
