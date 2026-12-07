@@ -27,7 +27,10 @@ yarn-error.log*
 .DS_Store
 .idea/
 .vscode/
+.ruby-lsp/
 *.swp
+*.orig
+*.rej
 *~
 
 # Local environment and secrets

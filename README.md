@@ -79,6 +79,14 @@ Every step is recorded in `sensei_runs` (the model call) and
 - **REST API** for scripts and other systems.
 - **Retention**: `redmine_sensei:prune` bounds diagnostics; applied proposals are
   kept forever.
+- **Scheduled triage**: `redmine_sensei:triage` (`STALE_DAYS=7`, `LIMIT=50`)
+  queues open/stale issues for batch analysis.
+- **Dry-run mode & global instructions**: `dry_run` disables auto-apply so all
+  proposals require human approval; `system_instructions` appends global domain
+  guidance to every prompt.
+- **Rich issue context & plugin hook**: prompts include recent comments,
+  attachment filenames, and recent open issues for duplicate awareness; other
+  plugins can inject context via `RedmineSensei.register_context_provider`.
 - **Model detection.** The settings page can read the provider's `/models`
   endpoint, so model names are not baked into the plugin.
 - **No gem dependencies.** Nothing is added to the host bundle.
