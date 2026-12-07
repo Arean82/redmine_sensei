@@ -1,102 +1,127 @@
-#sensei-issue-proposals {
-  margin-top: 1em;
-  border-top: 1px solid #ddd;
-  padding-top: .5em;
-}
+/* Redmine Sensei — additive styling only.
+   Redmine's own classes (.list, .box, .tabular, .contextual, .nodata, .pagination)
+   do the layout. Rules here only add what those classes do not provide, and every
+   selector is namespaced so no other page is affected. */
 
-#sensei-issue-proposals .sensei-proposal {
-  border: 1px solid #ddd;
-  border-radius: 3px;
-  padding: .5em .75em;
-  margin-bottom: .75em;
-  background: #fafafa;
-}
-
-#sensei-issue-proposals .sensei-proposal-meta {
-  color: #666;
-  font-size: .9em;
-  margin: 0 0 .4em;
-}
-
-#sensei-issue-proposals .sensei-proposal-actions form {
-  display: inline-block;
-  margin-right: .5em;
-}
+/* status pills */
 
 .sensei-status {
   display: inline-block;
-  padding: 0 .4em;
-  border-radius: 3px;
+  padding: 0 6px;
+  border-radius: 10px;
+  border: 1px solid transparent;
   font-size: .85em;
-  background: #e8e8e8;
-  color: #333;
-}
-
-.sensei-status-pending { background: #fff3cd; color: #7a5b00; }
-.sensei-status-applied { background: #d9edf7; color: #245269; }
-.sensei-status-rejected { background: #f2dede; color: #a94442; }
-.sensei-status-reverted { background: #e8e8e8; color: #555; }
-.sensei-status-stale { background: #fcf8e3; color: #8a6d3b; }
-
-table.sensei-changes td {
-  vertical-align: top;
-}
-
-.sensei-run-time {
-  color: #777;
-  font-size: .9em;
-  margin-left: .3em;
-}
-
-.sensei-run-succeeded { background: #dff0d8; color: #3c763d; }
-.sensei-run-failed { background: #f2dede; color: #a94442; }
-.sensei-run-running { background: #d9edf7; color: #245269; }
-.sensei-run-skipped { background: #f5f5f5; color: #555; }
-
-.sensei-bulk-actions {
-  margin: .5em 0;
-}
-
-.sensei-bulk-actions em.info {
-  margin-left: .5em;
-}
-
-.sensei-custom-field-format {
-  color: #888;
-  font-size: .9em;
-}
-
-table.list td.checkbox,
-table.list th.checkbox {
-  width: 2em;
-  text-align: center;
-}
-
-table.sensei-decisions {
-  border-collapse: collapse;
-  font-size: .95em;
-}
-
-table.sensei-decisions td {
-  border: 0;
-  padding: 0 .4em 0 0;
+  line-height: 1.7;
   white-space: nowrap;
 }
 
-.sensei-decision {
-  display: inline-block;
-  padding: 0 .3em;
-  border-radius: 3px;
-  font-size: .85em;
+.sensei-status-pending  { background: #fff3cd; border-color: #f0dca6; color: #7a5b00; }
+.sensei-status-applied  { background: #d9edf7; border-color: #b8dcf0; color: #245269; }
+.sensei-status-rejected { background: #f2dede; border-color: #e6c3c3; color: #a94442; }
+.sensei-status-reverted { background: #e8e8e8; border-color: #d8d8d8; color: #555; }
+.sensei-status-stale    { background: #fcf8e3; border-color: #efe3b8; color: #8a6d3b; }
+
+.sensei-run-succeeded { background: #dff0d8; border-color: #c4e3b8; color: #3c763d; }
+.sensei-run-failed    { background: #f2dede; border-color: #e6c3c3; color: #a94442; }
+.sensei-run-running   { background: #d9edf7; border-color: #b8dcf0; color: #245269; }
+.sensei-run-skipped   { background: #f5f5f5; border-color: #e2e2e2; color: #555; }
+
+/* bulk selection bar */
+
+.sensei-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: .5em 0;
 }
 
-.sensei-decision-dropped { background: #fcf8e3; color: #8a6d3b; }
-.sensei-decision-refused { background: #f2dede; color: #a94442; }
+.sensei-bulk-actions em.info { margin-left: 0; }
+.sensei-count { color: #666; font-variant-numeric: tabular-nums; }
+.sensei-count strong { color: #333; }
+
+/* change table */
+
+table.sensei-changes td { vertical-align: top; }
 
 table.sensei-changes td.sensei-current-value {
   color: #777;
+  background: #fafafa;
+  overflow-wrap: anywhere;
 }
 
 table.sensei-changes td.sensei-proposed-value {
   font-weight: bold;
+  background: #f2fbf5;
+  overflow-wrap: anywhere;
+}
+
+table.sensei-changes td:first-child { width: 26%; }
+
+/* decisions inside the runs table */
+
+table.sensei-decisions { border-collapse: collapse; font-size: .95em; }
+table.sensei-decisions td { border: 0; padding: 0 .4em 0 0; white-space: nowrap; }
+
+.sensei-decision {
+  display: inline-block;
+  padding: 0 .35em;
+  border-radius: 3px;
+  font-size: .85em;
+  border: 1px solid transparent;
+}
+
+.sensei-decision-dropped { background: #fcf8e3; border-color: #efe3b8; color: #8a6d3b; }
+.sensei-decision-refused { background: #f2dede; border-color: #e6c3c3; color: #a94442; }
+
+/* issue page block */
+
+#sensei-issue-proposals { margin-top: 1.2em; border-top: 1px solid #ddd; padding-top: .6em; }
+
+#sensei-issue-proposals .sensei-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#sensei-issue-proposals .sensei-page-head h3 { margin: 0; }
+#sensei-issue-proposals .sensei-context { margin-left: auto; }
+#sensei-issue-proposals .sensei-context form { margin: 0; }
+
+#sensei-issue-proposals .sensei-proposal {
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  padding: .6em .8em;
+  margin-bottom: .8em;
+  background: #fafafa;
+}
+
+#sensei-issue-proposals .sensei-proposal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: #666;
+  font-size: .9em;
+  margin: 0 0 .5em;
+}
+
+#sensei-issue-proposals .sensei-proposal-meta .sensei-proposal-title { font-weight: bold; }
+
+#sensei-issue-proposals .sensei-proposal-actions form { display: inline-block; margin: 0 .5em 0 0; }
+
+/* small shared helpers */
+
+.sensei-hint { color: #777; font-size: .9em; }
+.sensei-empty { color: #777; }
+.sensei-custom-field-format { color: #888; font-size: .9em; }
+.sensei-run-time { color: #777; font-size: .9em; margin-left: .3em; }
+.sensei-last-pruned { font-variant-numeric: tabular-nums; }
+
+/* alignment fixes for Redmine's tabular box on narrow screens */
+
+@media (max-width: 780px) {
+  .sensei-bulk-actions { align-items: flex-start; }
+  #sensei-issue-proposals .sensei-context { margin-left: 0; }
 }

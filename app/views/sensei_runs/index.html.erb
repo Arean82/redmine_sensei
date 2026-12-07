@@ -15,11 +15,13 @@
                    [[l(:label_sensei_all_statuses), 'all']],
                    @status
                  ),
-                 :onchange => 'this.form.submit()' %>
+                 :data => { :sensei_autosubmit => true } %>
+  <noscript><%= submit_tag l(:button_apply) %></noscript>
 <% end %>
 
 <% if @runs.empty? %>
   <p class="nodata"><%= l(:label_sensei_no_runs) %></p>
+  <p class="sensei-hint"><%= l(:label_sensei_no_runs_hint) %></p>
 <% else %>
   <table class="list">
     <thead>

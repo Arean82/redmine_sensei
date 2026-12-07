@@ -1,17 +1,32 @@
 <% if @issue && User.current.allowed_to?(:view_sensei_proposals, @issue.project) %>
   <% proposals = SenseiProposal.pending.where(:issue_id => @issue.id).newest_first.limit(5).to_a %>
-  <div id="sensei-issue-proposals" class="sensei-issue-proposals">
-    <h3><%= l(:label_sensei_proposals) %></h3>
+  <div id="sensei-issue-proposals" class="sensei-issue-proposals sensei">
+    <div class="sensei-page-head">
+      <h3><%= l(:label_sensei_proposals) %></h3>
+      <div class="sensei-context">
+        <% if User.current.allowed_to?(:run_sensei_analysis, @issue.project) %>
+          <%= form_tag sensei_analyze_issue_path(@issue.project, @issue), :method => :post do %>
+            <%= submit_tag l(:button_sensei_analyze_now), :class => 'sensei-btn' %>
+          <% end %>
+        <% end %>
+      </div>
+    </div>
 
     <% if proposals.empty? %>
-      <p class="nodata"><%= l(:label_sensei_no_pending_proposals) %></p>
+      <div class="sensei-empty">
+        <strong><%= l(:label_sensei_no_pending_proposals) %></strong>
+      </div>
     <% else %>
       <% proposals.each do |proposal| %>
         <div class="sensei-proposal" id="sensei-proposal-<%= proposal.id %>">
           <p class="sensei-proposal-meta">
-            <%= link_to "#{l(:label_sensei_proposal)} ##{proposal.id}", sensei_proposal_path(proposal) %>
-            &middot; <%= proposal.rule&.name %>
-            &middot; <%= format_time(proposal.created_at) %>
+            <%= link_to "#{l(:label_sensei_proposal)} ##{proposal.id}", sensei_proposal_path(proposal),
+                        :class => 'sensei-proposal-title' %>
+            <span class="sensei-status sensei-status-<%= proposal.status %>"><%= l("sensei.status.#{proposal.status}") %></span>
+            <% if proposal.rule %>
+              <span>&middot; <%= proposal.rule.name %></span>
+            <% end %>
+            <span>&middot; <%= format_time(proposal.created_at) %></span>
           </p>
           <% if proposal.rationale.present? %>
             <p><%= h(proposal.rationale) %></p>
@@ -19,20 +34,14 @@
           <%= sensei_changes_table(proposal, truncate_text: true) %>
 
           <% if User.current.allowed_to?(:review_sensei_proposals, @issue.project) %>
-            <p class="sensei-proposal-actions">
+            <div class="sensei-proposal-actions">
               <%= button_to l(:button_sensei_approve), approve_sensei_proposal_path(proposal),
-                            :method => :post, :class => 'button-positive' %>
+                            :method => :post, :class => 'sensei-btn sensei-btn--primary' %>
               <%= button_to l(:button_sensei_reject), reject_sensei_proposal_path(proposal),
-                            :method => :post %>
-            </p>
+                            :method => :post, :class => 'sensei-btn sensei-btn--danger' %>
+            </div>
           <% end %>
         </div>
-      <% end %>
-    <% end %>
-
-    <% if User.current.allowed_to?(:run_sensei_analysis, @issue.project) %>
-      <%= form_tag sensei_analyze_issue_path(@issue.project, @issue), :method => :post do %>
-        <%= submit_tag l(:button_sensei_analyze_now) %>
       <% end %>
     <% end %>
   </div>

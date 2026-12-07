@@ -1,0 +1,439 @@
+# Redmine Sensei — User Manual
+
+Version 1.4.2 · Redmine 6.0+ · MIT
+
+This manual is for the people who use Sensei day to day: the administrator who
+sets it up, the reviewer who decides what to apply, and the project manager who
+reads the audit trail. It describes what each screen does and what every field
+means. It does not explain the internals — for those, read
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Contents
+
+1. [What Sensei does](#1-what-sensei-does)
+2. [The three roles](#2-the-three-roles)
+3. [How a change travels](#3-how-a-change-travels)
+4. [Setting it up](#4-setting-it-up)
+5. [Rules](#5-rules)
+6. [The proposal screen](#6-the-proposal-screen)
+7. [Approving, rejecting, reverting](#7-approving-rejecting-reverting)
+8. [Bulk review](#8-bulk-review)
+9. [The runs screen](#9-the-runs-screen)
+10. [Scheduled analysis](#10-scheduled-analysis)
+11. [Budgets](#11-budgets)
+12. [Custom fields](#12-custom-fields)
+13. [Dry run](#13-dry-run)
+14. [The issue page block](#14-the-issue-page-block)
+15. [Permissions](#15-permissions)
+16. [Machine access: API and MCP](#16-machine-access-api-and-mcp)
+17. [Command line](#17-command-line)
+18. [Troubleshooting](#18-troubleshooting)
+19. [Glossary](#19-glossary)
+
+---
+
+## 1. What Sensei does
+
+Sensei asks a language model to propose a change to an issue, then treats that
+proposal as untrusted input. A deterministic policy decides which of the
+proposed fields are allowed and whether the values are valid, a person approves,
+and the write is performed through Redmine's own permissions and workflow. The
+values before and after are stored, so the change can be reverted.
+
+The model never writes to an issue. `RedmineSensei::Applier` is the only code
+that writes, and it writes as the person who approved.
+
+## 2. The three roles
+
+| Role | Needs | Can do |
+| --- | --- | --- |
+| Administrator | Redmine admin | Configure the provider, create rules, manage budgets, prune diagnostics, enable the MCP endpoint |
+| Reviewer | `Review Sensei proposals` on the project | Approve, reject, revert, run an analysis on demand |
+| Observer | `View Sensei proposals` on the project | Read proposals, the change table and the audit trail |
+
+A user with neither permission does not see the plugin's project menu entry, the
+issue page block, or the proposals at all. Redmine's project permission screen
+is where these are granted, per role and per project.
+
+## 3. How a change travels
+
+```
+issue saved → rule matches → model proposes → policy filters → proposal (pending)
+    → reviewer approves → Issue#safe_attributes= as the reviewer → audit (before/after)
+    → revert, if the issue has not changed since
+```
+
+Every step lands in a table:
+
+| Table | Holds | Visible where |
+| --- | --- | --- |
+| `sensei_proposals` | One proposed change set per issue and rule | Proposals screen, issue page |
+| `sensei_runs` | Every model call, refusal, skip and duplicate | Runs screen |
+| `sensei_audit_entries` | Who did what, with before/after values | Proposal screen, audit trail |
+
+## 4. Setting it up
+
+### 4.1 Plugin settings
+
+**Administration → Plugins → Redmine Sensei → Configure.**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Enabled | off | Master switch. With it off, no analysis starts and no issue is proposed. |
+| Endpoint | empty | Base URL of an OpenAI-compatible API, for example `https://api.example.com/v1`. |
+| API key | empty | Sent as `Authorization: Bearer`. Leave empty to use the `REDMINE_SENSEI_API_KEY` environment variable instead, which keeps the key out of the database. |
+| Model | empty | Model name. Press **Detect models** to list what the provider reports. |
+| Temperature | 0.2 | Lower is more literal. Sensei wants literal. |
+| Request timeout | 60 | Seconds before a call is abandoned and recorded as failed. |
+| Max pending proposals | 3 | Per issue. Above this, analysis is skipped rather than piling up review work. |
+| Max prompt journals | 5 | How many recent journal entries are sent as context. |
+| System instructions | empty | Extra instruction prepended to every prompt. Use it for house style, not for rules. |
+| Dry run | off | Nothing is written anywhere, even on approval. See §13. |
+| Daily call limit | 0 (unlimited) | Plugin-wide provider calls per day. |
+| Daily token limit | 0 (unlimited) | Plugin-wide tokens per day. |
+| MCP enabled | off | Turns on the JSON-RPC endpoint at `/sensei_mcp`. See §16. |
+| Retention days | 90 | Diagnostics older than this are deleted by the prune task. |
+
+Two status lines tell you the truth about the configuration:
+
+- A yellow banner on the **Rules** screen means Sensei is disabled or the
+  provider is not configured. Nothing will run until both are green.
+- The **Models cached** line shows how many models were detected and when. The
+  list is cached for one hour.
+
+### 4.2 Enabling the module per project
+
+**Project → Settings → Modules → Sensei.** Until the module is enabled, the
+project menu entry, the issue page block and every rule scoped to that project
+stay inactive. A rule with no project applies to every project that enabled the
+module.
+
+### 4.3 Your first rule, end to end
+
+1. **Administration → Plugins → Redmine Sensei → Configure**: set endpoint, key,
+   model; tick **Enabled**; save.
+2. **Administration → Redmine Sensei** (the Rules screen): **New rule**.
+3. Name it `Triage`, leave the project empty, trigger `Issue updated`.
+4. Tick **Priority** and **Assignee** as the fields it may change.
+5. Instruction: *"If the issue is a blocker with no assignee, set the priority to
+   Urgent and assign it to the project manager. Otherwise propose nothing."*
+6. Leave **Auto apply** off. Save.
+7. Enable the **Sensei** module on a project and edit one of its issues.
+8. Open the issue. The **Sensei proposals** block appears at the bottom with the
+   proposal, the current and proposed value of each field, and Approve / Reject.
+
+## 5. Rules
+
+A rule is the instruction plus the boundary: which event triggers it, which
+fields the model may touch, and what it may spend.
+
+| Field | Meaning |
+| --- | --- |
+| Name | Shown in proposals, runs and the audit trail. |
+| Project | Empty means every project with the module enabled. |
+| Trigger event | `Issue created` — on the first save. `Issue updated` — when one of the six addressable fields changes (subject, description, priority, assignee, tracker, status); a comment alone does not trigger. `Issue scheduled` — never by a save; picked up by the sweep (§10). |
+| Fields the AI may change | The whitelist. Anything the model returns outside it is dropped and recorded, never written. |
+| Custom fields | Any issue custom field, offered as `cf_<id>`. See §12. |
+| Stale days | `Issue scheduled` only: how long an issue must have been untouched to be swept. |
+| Cooldown days | `Issue scheduled` only: skip an issue that already has a proposal from this rule inside this window. |
+| Instruction | What the model is asked to do. Short, imperative, unambiguous. |
+| Enabled | A disabled rule is skipped; its history stays. |
+| Auto apply | Apply without review, but only when every accepted change is inside the auto-applyable subset (description, priority, assignee). Anything else waits for a person. |
+| Daily call limit | Per rule. 0 defers to the plugin-wide limit. |
+| Daily token limit | Per rule. 0 defers to the plugin-wide limit. |
+
+A rule must allow at least one field; the form refuses to save otherwise.
+
+### 5.1 Writing an instruction that works
+
+- Name the condition and the action: *"If the subject has no project prefix, add
+  it."*
+- Say what to do when nothing applies: *"Otherwise propose nothing."* This stops
+  the model inventing changes.
+- Do not restate Redmine's rules. The policy and the workflow already enforce
+  them, and a model cannot be trusted to.
+- Keep it short. Long instructions drift.
+
+## 6. The proposal screen
+
+**Redmine Sensei → Proposals**, also reachable from the project menu.
+
+| Column | Meaning |
+| --- | --- |
+| Checkbox | Selectable only for pending proposals you may review. |
+| Issue | The target issue. |
+| Rule | Which rule produced it. |
+| Proposed changes | The field labels; the link opens the proposal. |
+| Status | `pending`, `applied`, `rejected`, `reverted`, `stale`. |
+| Created | When the model proposed it. |
+
+The status filter at the top right switches the list and re-queries on change.
+
+Opening a proposal shows:
+
+- **Overview** — issue, rule, model, creation time, and the rejection reason if
+  there is one.
+- **Rationale** — the model's explanation, in its own words.
+- **Changes** — one row per field: the value now, and the value proposed.
+- **Decision** — approve with an optional note, reject with a reason, or revert
+  when applied.
+- **Audit log** — every action on this proposal, who did it, when, and the JSON
+  detail behind it.
+
+## 7. Approving, rejecting, reverting
+
+### Approve
+
+Writes the change as you, so Redmine enforces your permissions and the workflow
+transitions. Before writing, Sensei re-reads the issue and compares it with the
+recorded baseline:
+
+- If someone else changed a field in the proposal since it was made, the apply
+  is refused and the proposal becomes `stale`. Nothing is written.
+- If Redmine would silently drop a field — read-only for you, workflow step not
+  allowed — the apply fails and names the fields. Sensei never writes a partial
+  change set on purpose.
+- With **Dry run** on, approval is refused outright.
+
+The journal entry Sensei adds carries your name and a note pointing at the
+proposal.
+
+### Reject
+
+Stores who rejected it, the optional note, and one reason:
+
+| Reason | Use it when |
+| --- | --- |
+| Wrong value | The field choice was right, the value was not. |
+| Bad wording | Text is clumsy or unclear. |
+| Hallucinated | The model invented something not in the issue. |
+| Not needed | The change was unnecessary this time. |
+| Other | Anything else — say why in the note. |
+
+Only a pending proposal can be rejected. The reason feeds the **Rejection
+summary** on the rules screen: a rising *hallucinated* count means the model or
+the instruction is at fault, an even spread usually means the rule fires too
+often.
+
+### Revert
+
+Available on an applied proposal. Restores the recorded before-values, and only
+while the issue still matches what Sensei wrote — if someone edited the field
+afterwards, revert is refused and nothing changes. Revert is allowed even with
+dry run on, because it undoes a write that happened before the switch.
+
+### What a proposal cannot do
+
+| Attempt | Result |
+| --- | --- |
+| Write a field the rule did not allow | Field dropped, reason recorded in the run |
+| Write an id that does not exist or is not assignable | Field refused, reason recorded |
+| Write a field you cannot edit | Apply fails, nothing written |
+| Write after someone else edited the issue | Proposal becomes `stale`, nothing written |
+| Write twice | The second apply is refused; only a pending proposal applies |
+
+## 8. Bulk review
+
+Tick several pending proposals, choose **Approve and apply** or **Reject**, and
+press **Apply to selected**. The counter next to the button shows how many are
+selected; the button is disabled until at least one is. A reject applies the same
+reason to every selected proposal, and the note must be written accordingly.
+
+Bulk actions are all-or-nothing per proposal, not per batch: the response names
+what succeeded and what failed, with the reason for each failure.
+
+## 9. The runs screen
+
+**Redmine Sensei → Runs.** Every model call, refusal, skip and duplicate lands
+here with the reason. It is the first place to look when "nothing happened".
+
+| Status | Meaning |
+| --- | --- |
+| `succeeded` | The provider answered and the policy produced at least one proposal. |
+| `skipped` | No call was made, or nothing survived the policy. Always carries the reason. |
+| `failed` | The call was made and failed. The error message is the provider's. |
+| `running` | In flight. A run stuck here means the worker died mid-call. |
+
+The **Decisions** column shows, per field, whether it was `dropped` (not on the
+rule's whitelist) or `refused` (whitelisted but invalid), with the reason.
+
+Common `skipped` reasons and what they mean:
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `pending proposal limit reached for this issue` | Too many unreviewed proposals | Review the queue, or raise *Max pending proposals* |
+| `duplicate of proposal #N` | The same change is already pending | Review the existing proposal |
+| Budget message | A daily call or token limit is spent | Raise the budget or wait for the next day |
+| Policy dropped everything | The model returned nothing usable | Tighten the instruction to the allowed fields |
+
+## 10. Scheduled analysis
+
+An `Issue scheduled` rule is never triggered by a save. It is picked up by the
+sweep, which you run one of three ways:
+
+- The **Run sweep** button on the rules screen.
+- `rake redmine_sensei:triage` (cron entry point).
+- Any external scheduler calling that task.
+
+The sweep selects issues that are open, visible to the rule's author, untouched
+for `stale_days`, in the rule's project or in projects that enabled the module,
+and without a proposal from the same rule inside `cooldown_days`. It stops at the
+plugin's batch limit, 50 by default.
+
+A typical cron entry:
+
+```cron
+30 2 * * * cd /var/www/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage
+```
+
+There is no in-process timer. If the cron entry is missing, nothing is swept —
+that is a monitoring concern, not a silent failure: the rules screen shows the
+last run per rule.
+
+## 11. Budgets
+
+Two limits, at two levels, counted from the run table:
+
+| Level | Where | Counts |
+| --- | --- | --- |
+| Plugin | Settings → Daily call / token limit | Every rule, every project |
+| Rule | Rule form → Daily call / token limit | That rule |
+
+A rule limit of 0 defers to the plugin limit; a plugin limit of 0 means
+unlimited. Only runs that actually called the provider are counted — `skipped`
+runs are not, so a spent budget cannot be eaten by skips.
+
+When a limit is reached the analysis is recorded as `skipped` with the reason and
+no call is made. Nothing is queued to retry: the next trigger after the counter
+resets is the next chance.
+
+## 12. Custom fields
+
+Any issue custom field can be addressed by a rule. It appears in the rule form
+under **Custom fields** and is stored as `cf_<id>`, matching Redmine's own
+parameter naming.
+
+Sensei validates a custom field value with the format's own validator — the same
+check Redmine runs on save — and only offers list and enumeration choices that
+exist. Multi-value fields are compared as sorted lists, so reordering does not
+produce a phantom change.
+
+Project, user and time-entry custom fields are out of scope; only issue custom
+fields are addressable.
+
+## 13. Dry run
+
+**Settings → Dry run.** With it on:
+
+- Analysis still runs and proposals are still created, so you can see what the
+  model would do and how the policy judges it.
+- Approve is refused, `auto_apply` is refused, and no issue is ever written.
+- Revert remains available, because it only undoes a write from before the
+  switch.
+
+Use it to evaluate a new instruction on real issues without risk. Turn it off
+when you trust the rule.
+
+## 14. The issue page block
+
+At the bottom of an issue, the **Sensei proposals** block lists up to five pending
+proposals for that issue with the change table and, for reviewers, Approve and
+Reject buttons. Users with `Run Sensei analysis` also get **Analyze now**, which
+runs every enabled rule of the project against this issue immediately and returns
+the proposals it created.
+
+The block is read-only for observers and invisible to users without the view
+permission.
+
+## 15. Permissions
+
+Granted per role, per project, at **Administration → Roles and permissions**.
+
+| Permission | Grants | Scope |
+| --- | --- | --- |
+| View Sensei proposals | Read proposals, changes and audit trail | Project module |
+| Review Sensei proposals | Approve, reject, revert | Project module |
+| Run Sensei analysis | Analyze now on an issue | Project module |
+| Plugin administration | Settings, rules, budgets, prune, MCP switch | Redmine admin only |
+
+Two rules worth knowing:
+
+- Approving does not bypass Redmine. If your role cannot edit that field, or the
+  workflow forbids the transition, the apply fails and says so.
+- `auto_apply` acts as the rule's author, so the author's permissions are the ones
+  Redmine checks.
+
+## 16. Machine access: API and MCP
+
+### REST
+
+| Endpoint | Method | Who |
+| --- | --- | --- |
+| `/sensei_proposals.json` | GET | View permission |
+| `/sensei_proposals/:id.json` | GET | View permission |
+| `/sensei_proposals/:id/approve.json` | POST | Review permission |
+| `/sensei_proposals/:id/reject.json` | POST | Review permission |
+| `/sensei_proposals/:id/revert.json` | POST | Review permission |
+| `/sensei_proposals/bulk.json` | POST | Review permission |
+| `/sensei_models.json` | GET | Administrator |
+| `/projects/:id/sensei/analyze/:issue_id.json` | POST | Run analysis |
+
+JSON requests authenticate with a Redmine API key and require **REST API** to be
+enabled in Redmine's settings. The payload includes `rejection_reason`, `null`
+until a proposal is rejected. Full request and response shapes:
+[API.md](API.md).
+
+### MCP
+
+When **MCP enabled** is on, `POST /sensei_mcp` speaks JSON-RPC 2.0 with four
+tools: `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal`.
+It uses Redmine API keys and the same project permissions as the UI. Anonymous
+callers get a JSON error, not a login page. Turn it off when no MCP client needs
+it.
+
+## 17. Command line
+
+| Task | Use |
+| --- | --- |
+| `rake redmine_sensei:stats` | Proposal and run counts. First check when something looks wrong. |
+| `rake redmine_sensei:models` | List the models the configured provider reports. |
+| `rake redmine_sensei:triage` | Queue the scheduled sweep. The cron entry point. |
+| `rake redmine_sensei:prune` | Delete diagnostics and never-applied proposals older than the retention setting. |
+| `rake redmine_sensei:locales LOCALE=de VERBOSE=1` | Report which translation keys a locale still misses. |
+
+Prune is destructive for diagnostics only: it deletes runs and proposals that
+were never applied. Applied proposals and their audit entries are kept, because
+they are the record of what happened to an issue.
+
+## 18. Troubleshooting
+
+| Symptom | Check | Fix |
+| --- | --- | --- |
+| Nothing happens when I save an issue | Yellow banner on the rules screen; module enabled; rule enabled; trigger matches | Enable Sensei and configure the endpoint/model |
+| A run says `skipped` | The message column | It names the cause: pending limit, duplicate, budget, or policy |
+| A run says `failed` | The error column | Provider unreachable, wrong key, wrong model name, or timeout |
+| Proposal has fewer fields than expected | The **Decisions** column on the run | Fields not on the whitelist are dropped by design; widen the rule |
+| Apply refuses | Message under the proposal | Issue changed (stale), you cannot edit the field, workflow forbids it, or dry run is on |
+| Model list empty | Endpoint, key, and whether the provider implements `/models` | Some providers do not; type the model name |
+| Sweep proposes nothing | `stale_days` and `cooldown_days`, and the last run per rule | A cooldown suppresses issues that were already proposed |
+| Screens look unstyled | Plugin assets not being served | See Installation in [README](../README.md) |
+
+Logs: Rails production log, lines prefixed with the plugin name. The runs screen
+usually answers faster than the log.
+
+## 19. Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Proposal | A set of field changes the model suggested for one issue, pending a decision |
+| Baseline | The field values recorded when the proposal was created; used for the diff and for stale detection |
+| Policy | The deterministic filter between the model and the database: whitelist, value validation, no-op removal |
+| Stale | A proposal whose issue changed after the proposal was made, so applying it would discard someone's work |
+| Whitelist | The fields a rule allows the model to change |
+| Sweep | The scheduled pass that finds stale issues for `Issue scheduled` rules |
+| Run | One attempt to get a proposal: the model call plus the policy's verdict |
+| Audit entry | An immutable record of an action on a proposal, with actor and detail |
+| Auto apply | Applying without review, limited to description, priority and assignee |
+| Dry run | Analysis without any write, for evaluation |

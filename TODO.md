@@ -1,6 +1,6 @@
 # Pending work
 
-State of 1.4.1 on 2026-12-07. Every line was verified against the code, the CI
+State of 1.4.2 on 2026-12-07. Every line was verified against the code, the CI
 runs or the database, not carried over from memory.
 
 `README.md` describes what works, `CHANGELOG.md` describes what changed, this file
@@ -25,12 +25,12 @@ describes what is still open.
   transaction_isolation`) is already resolved: "Prepare the test database" passes
   on every job.
 
-### 2. No GitHub Release published for v1.4.1
+### 2. No GitHub Release published
 
-- **Evidence**: `GET /repos/Arean82/redmine_sensei/releases` returns `[]`. The tag
-  is correct — `v1.4.1` points at `a6b43b2`.
+- **Evidence**: `GET /repos/Arean82/redmine_sensei/releases` returns `[]`. The
+  existing `v1.4.1` tag points at `8d6b442`; the work since then needs `v1.4.2`.
 - **State**: the release body is written and ready at
-  `docs/release-notes/1.4.1.md`. Publishing needs repository write access, which
+  `docs/release-notes/1.4.2.md`. Publishing needs repository write access, which
   this session does not have.
 - **Done when**: the release exists on GitHub, created from the tag with that file
   as its notes.

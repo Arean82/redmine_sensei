@@ -1,5 +1,6 @@
-<%# Defaults merged into the stored values: a fresh install shows the defaults
-    it will actually use, not empty fields. %>
+<%# Defaults are merged into the stored values: a fresh install shows the values
+    it will actually use, not empty fields. This partial renders inside Redmine's
+    settings form, so it must not contain a <form> of its own. %>
 <% settings = RedmineSensei.settings %>
 <div class="box tabular">
   <p>
@@ -7,6 +8,8 @@
     <%= check_box_tag 'settings[enabled]', '1', settings['enabled'].to_s == '1' %>
     <em class="info"><%= l(:label_sensei_enabled_info) %></em>
   </p>
+
+  <hr>
 
   <p>
     <label for="settings_endpoint"><%= l(:label_sensei_endpoint) %></label>
@@ -55,6 +58,15 @@
   </p>
 
   <p>
+    <label for="settings_system_instructions"><%= l(:label_sensei_system_instructions) %></label>
+    <%= text_area_tag 'settings[system_instructions]', settings['system_instructions'],
+                      :rows => 5, :cols => 70 %>
+    <em class="info"><%= l(:label_sensei_system_instructions_info) %></em>
+  </p>
+
+  <hr>
+
+  <p>
     <label for="settings_max_pending_proposals"><%= l(:label_sensei_max_pending_proposals) %></label>
     <%= text_field_tag 'settings[max_pending_proposals]', settings['max_pending_proposals'], :size => 5 %>
     <em class="info"><%= l(:label_sensei_max_pending_proposals_info) %></em>
@@ -67,17 +79,12 @@
   </p>
 
   <p>
-    <label for="settings_system_instructions"><%= l(:label_sensei_system_instructions) %></label>
-    <%= text_area_tag 'settings[system_instructions]', settings['system_instructions'],
-                      :rows => 5, :cols => 70 %>
-    <em class="info"><%= l(:label_sensei_system_instructions_info) %></em>
-  </p>
-
-  <p>
     <label for="settings_dry_run"><%= l(:label_sensei_dry_run) %></label>
     <%= check_box_tag 'settings[dry_run]', '1', settings['dry_run'].to_s == '1' %>
     <em class="info"><%= l(:label_sensei_dry_run_info) %></em>
   </p>
+
+  <hr>
 
   <p>
     <label for="settings_daily_call_limit"><%= l(:label_sensei_daily_call_limit) %></label>
@@ -91,11 +98,15 @@
     <em class="info"><%= l(:label_sensei_budget_token_info) %></em>
   </p>
 
+  <hr>
+
   <p>
     <label for="settings_mcp_enabled"><%= l(:label_sensei_mcp_enabled) %></label>
     <%= check_box_tag 'settings[mcp_enabled]', '1', settings['mcp_enabled'].to_s == '1' %>
     <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
   </p>
+
+  <hr>
 
   <p>
     <label for="settings_retention_days"><%= l(:label_sensei_retention_days) %></label>
@@ -116,7 +127,7 @@
     <%= link_to l(:button_sensei_prune), sensei_prune_path,
                 :method => :post,
                 :data => { :confirm => l(:confirm_sensei_prune) },
-                :class => 'button' %>
+                :class => 'icon icon-del' %>
     <%# Carried through the settings form so saving the page does not erase it. %>
     <%= hidden_field_tag 'settings[last_pruned_at]', settings['last_pruned_at'] %>
     <em class="info"><%= l(:label_sensei_prune_info) %></em>

@@ -21,6 +21,32 @@ commit.
 
 Nothing yet.
 
+## [1.4.2] - 2026-12-07
+
+### Added
+
+- **User manual**: `docs/USER_MANUAL.md` — role-based walkthrough covering
+  settings, every rule field, the review and revert workflow, bulk review, runs
+  and decisions, scheduling, budgets, custom fields, dry run, permissions, API
+  and MCP access, the rake tasks, a troubleshooting table and a glossary.
+- **Plugin assets**: the stylesheet and behaviour layer are now loaded through a
+  `view_layouts_base_html_head` hook, gated to the Sensei screens, the issue page
+  and the plugin settings page. The JavaScript adds a bulk selector with an
+  indeterminate master checkbox, a live selected count, a submit that stays
+  disabled until something is selected, and auto-submitting status filters.
+
+### Changed
+
+- Every screen now uses Redmine's own layout: `box tabular` for the rule form,
+  the plugin settings and the proposal attributes, and `table.list` for the
+  proposals, rules and runs indexes. The bespoke card and grid layer is gone.
+
+### Fixed
+
+- **The plugin stylesheet was never loaded.** `assets/stylesheets/redmine_sensei.css`
+  shipped but nothing registered it, so every Sensei screen rendered with
+  Redmine's bare tables and no status styling.
+
 ## [1.4.1] - 2026-12-07
 
 ### Added
@@ -41,7 +67,7 @@ Nothing yet.
 - **Repository packaging**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, a root
   `SECURITY.md` (pointing at `docs/SECURITY.md` rather than duplicating it),
   issue and pull-request templates under `.github/`, a CI status badge, and
-  `docs/release-notes/1.4.1.md` as the published release body.
+  `docs/release-notes/1.4.2.md` as the published release body.
 
 ### Changed
 

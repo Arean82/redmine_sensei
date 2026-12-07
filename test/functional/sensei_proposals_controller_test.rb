@@ -173,38 +173,31 @@ class SenseiProposalsControllerTest < ActionController::TestCase
     assert_empty body['failed']
   end
 
-  def test_show_json_returns_the_rejection_reason
+  def test_json_carries_the_rejection_reason_once_rejected
     previous = Setting.rest_api_enabled?
     Setting.rest_api_enabled = '1'
+
+    get :show, :params => { :id => @proposal.id, :key => User.find(1).api_key },
+               :format => :json
+    assert_response :success
+    assert_nil JSON.parse(@response.body)['rejection_reason']
+
     post :reject, :params => { :id => @proposal.id, :reason => 'hallucinated',
                                :key => User.find(1).api_key }, :format => :json
-    Setting.rest_api_enabled = previous
-
-    assert_response :success
-    body = JSON.parse(@response.body)
-    assert_equal 'hallucinated', body['rejection_reason']
-
-    previous = Setting.rest_api_enabled?
-    Setting.rest_api_enabled = '1'
-    get :show, :params => { :id => @proposal.id, :key => User.find(1).api_key },
-               :format => :json
-    Setting.rest_api_enabled = previous
-
     assert_response :success
     assert_equal 'hallucinated', JSON.parse(@response.body)['rejection_reason']
-  end
 
-  def test_json_omits_the_rejection_reason_while_pending
-    previous = Setting.rest_api_enabled?
-    Setting.rest_api_enabled = '1'
     get :show, :params => { :id => @proposal.id, :key => User.find(1).api_key },
                :format => :json
+    assert_equal 'hallucinated', JSON.parse(@response.body)['rejection_reason']
+  ensure
     Setting.rest_api_enabled = previous
+  end
 
+  def test_index_loads_the_plugin_assets
+    get :index
     assert_response :success
-    body = JSON.parse(@response.body)
-    assert body.key?('rejection_reason')
-    assert_nil body['rejection_reason']
+    assert_equal 2, @response.body.scan('plugin_assets/redmine_sensei/redmine_sensei').size
   end
 
   def test_index_offers_a_bulk_form

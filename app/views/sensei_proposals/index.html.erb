@@ -8,12 +8,14 @@
                      [[l(:label_sensei_all_statuses), 'all']],
                      @status
                    ),
-                   :onchange => 'this.form.submit()' %>
+                   :data => { :sensei_autosubmit => true } %>
+    <noscript><%= submit_tag l(:button_apply) %></noscript>
   <% end %>
 </div>
 
 <% if @proposals.empty? %>
   <p class="nodata"><%= l(:label_sensei_no_proposals) %></p>
+  <p class="sensei-hint"><%= l(:label_sensei_no_proposals_hint) %></p>
 <% else %>
   <%= form_tag bulk_sensei_proposals_path, :method => :post, :id => 'sensei-bulk-form' do %>
     <%= hidden_field_tag 'project_id', @project.id if @project %>
@@ -23,7 +25,8 @@
                      options_for_select([[l(:button_sensei_approve), 'approve'],
                                          [l(:button_sensei_reject), 'reject']]) %>
       <%= submit_tag l(:button_sensei_apply_selected),
-                     :data => { :confirm => l(:confirm_sensei_bulk) } %>
+                     :data => { :confirm => l(:confirm_sensei_bulk), :sensei_bulk_submit => true } %>
+      <span class="sensei-count">(<strong data-sensei-bulk-count>0</strong>)</span>
       <em class="info"><%= l(:label_sensei_bulk_info) %></em>
     </p>
 
@@ -32,7 +35,7 @@
         <tr>
           <th class="checkbox">
             <input type="checkbox" id="sensei-bulk-toggle"
-                   onclick="document.querySelectorAll('#sensei-bulk-form input[name=&quot;ids[]&quot;]').forEach(function(box) { box.checked = this.checked; }, this)" />
+                   aria-label="<%= l(:label_sensei_select_all) %>" />
           </th>
           <th><%= l(:field_issue) %></th>
           <th><%= l(:label_sensei_rule) %></th>
