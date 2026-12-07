@@ -36,14 +36,14 @@ module RedmineSensei
         return nil
       end
 
-      response = client.chat(messages, model: routed_model, fallback_model: fallback_model,
-                                       schema: response_schema)
+      response, invocations = converse(run)
       run.update!(
         :status => 'succeeded',
         :model => response.model,
         :prompt_tokens => response.prompt_tokens,
         :completion_tokens => response.completion_tokens,
-        :latency_ms => response.latency_ms
+        :latency_ms => response.latency_ms,
+        :details => invocations.empty? ? {} : { :tools => invocations }
       )
 
       store(run, response)
@@ -415,6 +415,49 @@ module RedmineSensei
       semantic_neighbours.map do |neighbour|
         "- ##{neighbour.issue_id} (similarity #{neighbour.score}): #{neighbour.subject}"
       end
+    end
+
+    # One provider turn, or a bounded tool conversation when the rule names tools.
+    # Returns the response and the invocation records to store on the run.
+    def converse(run)
+      tools = usable_tools
+      return [client.chat(messages, :model => routed_model,
+                                   :fallback_model => fallback_model,
+                                   :schema => response_schema), []] if tools.empty?
+
+      context = ToolContext.new(:issue => issue, :identity => identity, :rule => rule,
+                                :run => run)
+      result = ToolLoop.new(client, messages, :tool_names => tools, :context => context).call
+      records = result.invocations.map do |invocation|
+        { :name => invocation.name, :arguments => invocation.arguments,
+          :duration_ms => invocation.duration_ms, :result_bytes => invocation.result_bytes,
+          :error => invocation.error }
+      end
+      [last_response(result, run), records]
+    end
+
+    # The loop returns the final content; the tokens were already accumulated by
+    # the client on each turn, so the run row carries the total.
+    def last_response(result, run)
+      LlmClient::Response.new(:content => result.content, :model => run.model,
+                              :prompt_tokens => run.prompt_tokens,
+                              :completion_tokens => run.completion_tokens,
+                              :latency_ms => run.latency_ms)
+    end
+
+    # Tools a rule may actually use: named, registered, and only while the
+    # plugin-wide cap is above zero.
+    def usable_tools
+      return [] if RedmineSensei.max_tool_calls.zero?
+
+      named = rule.respond_to?(:tools) ? rule.tools : []
+      return [] if named.empty?
+
+      Tools.assert_known!(named)
+      named
+    rescue Tools::UnknownTool => e
+      Rails.logger.warn("redmine_sensei: rule #{rule.id} names an unknown tool: #{e.message}")
+      []
     end
 
     def response_schema

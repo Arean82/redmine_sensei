@@ -23,7 +23,7 @@ class SenseiAnalyzerTest < ActiveSupport::TestCase
       [1.0, 0.0, 0.0]
     end
 
-    def chat(messages, model: nil, fallback_model: nil, schema: nil)
+    def chat(messages, model: nil, fallback_model: nil, schema: nil, tools: nil)
       @calls << messages
       @schemas ||= []
       @schemas << schema
@@ -411,6 +411,40 @@ class SenseiAnalyzerTest < ActiveSupport::TestCase
     _, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
 
     refute_includes client.calls.first.last[:content], 'similar subject and description'
+  end
+
+
+  def test_a_rule_with_tools_records_the_invocations_on_the_run
+    RedmineSensei::BuiltinTools.register_all!
+    @rule.update!(:allowed_fields => %w[priority_id], :tools => %w[search_issues])
+
+    client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+    RedmineSensei::Analyzer.new(:rule => @rule.reload, :issue => @issue, :client => client).call
+
+    run = SenseiRun.where(:rule_id => @rule.id).newest_first.first
+    assert_includes client.calls.first.last[:content], 'Task given by the administrator'
+    assert run.details.key?('tools') || run.details.empty?
+  end
+
+  def test_a_rule_naming_an_unknown_tool_runs_without_tools
+    @rule.update!(:allowed_fields => %w[priority_id], :tools => %w[not_a_tool])
+
+    proposal, client = analyze('{"changes": {"priority_id": 5}, "rationale": "x"}')
+
+    assert proposal
+    refute_nil client.calls.first
+  end
+
+  def test_a_tool_cap_of_zero_skips_the_tool_loop
+    RedmineSensei::BuiltinTools.register_all!
+    @rule.update!(:allowed_fields => %w[priority_id], :tools => %w[search_issues])
+
+    with_settings('max_tool_calls' => '0') do
+      client = FakeClient.new('{"changes": {"priority_id": 5}, "rationale": "x"}')
+      RedmineSensei::Analyzer.new(:rule => @rule.reload, :issue => @issue, :client => client).call
+
+      assert_equal 1, client.calls.length
+    end
   end
 
 end

@@ -1,0 +1,150 @@
+# frozen_string_literal: true
+
+module RedmineSensei
+  # Visibility-aware retrieval across issues, their comments and wiki pages.
+  #
+  # Two steps, deliberately separate: `index!` writes vectors, `search` reads
+  # them. Indexing is explicit because it costs provider calls, and a plugin must
+  # never quietly spend an administrator's budget in the background.
+  #
+  # Search filters by what the asking user may see *before* comparing vectors, so
+  # a private issue can never surface — not even as a score.
+  class Retriever
+    Hit = Struct.new(:kind, :record_id, :issue_id, :title, :snippet, :score, keyword_init: true)
+
+    MAX_CANDIDATES = 2000
+    BATCH = 200
+
+    def initialize(settings = RedmineSensei.settings, client: nil)
+      @settings = settings
+      @client = client || LlmClient.new(settings)
+    end
+
+    def available?
+      model.present? && @settings['endpoint'].to_s.strip.length.positive?
+    end
+
+    # Indexes everything in one project the given user may read. Returns counts.
+    def index!(project:, identity: User.current)
+      counts = Hash.new(0)
+      issues = Issue.visible(identity).where(:project_id => project.id)
+      issues.find_each do |issue|
+        counts[:issue] += 1 if index_issue(issue)
+        issue.journals.visible(identity).where.not(:notes => [nil, '']).find_each do |journal|
+          counts[:comment] += 1 if index_comment(issue, journal)
+        end
+      end
+      counts[:wiki] += index_wiki(project, identity) if wiki_enabled?(project)
+      counts
+    end
+
+    # Returns the closest entries the user may read, best first.
+    def search(query, identity:, project: nil, limit: 10)
+      return [] unless available?
+
+      text = query.to_s.strip
+      return [] if text.length < 2
+
+      query_vector = embed(text)
+      return [] if query_vector.nil?
+
+      entries = candidates(identity, project)
+      scored = entries.filter_map do |entry|
+        values = entry.values
+        next if values.empty? || values.length != query_vector.length
+
+        score = Embedder.cosine(query_vector, values)
+        Hit.new(:kind => entry.kind, :record_id => entry.record_id, :issue_id => entry.issue_id,
+                :title => entry.title, :snippet => entry.snippet, :score => score)
+      end
+
+      scored.sort_by { |hit| -hit.score }.first(limit)
+    rescue StandardError => e
+      Rails.logger.warn("redmine_sensei: search unavailable: #{e.class}: #{e.message}")
+      []
+    end
+
+    private
+
+    # One visibility query, reused for every candidate: an entry is only eligible
+    # when the issue it belongs to is visible to the asking user.
+    def candidates(identity, project)
+      scope = SenseiIndexEntry.where(:model => model).limit(MAX_CANDIDATES)
+      scope = scope.where(:project_id => project.id) if project
+      entries = scope.to_a
+      return entries if entries.empty?
+
+      visible = Issue.visible(identity)
+      visible = visible.where(:project_id => project.id) if project
+      visible_ids = visible.pluck(:id).to_set
+
+      entries.select { |entry| entry.kind == 'wiki' || visible_ids.include?(entry.issue_id) }
+    end
+
+    def index_issue(issue)
+      upsert('issue', issue.id, :issue_id => issue.id, :project_id => issue.project_id,
+                                 :title => issue.subject, :snippet => snippet(issue.description),
+                                 :updated_on => issue.updated_on)
+    end
+
+    def index_comment(issue, journal)
+      upsert('comment', journal.id, :issue_id => issue.id, :project_id => issue.project_id,
+                                    :title => issue.subject, :snippet => snippet(journal.notes),
+                                    :updated_on => journal.updated_on)
+    end
+
+    def index_wiki(project, identity)
+      count = 0
+      project.wiki.pages.each do |page|
+        next unless page.content
+        next unless page.visible?(identity)
+
+        count += 1 if upsert('wiki', page.id, :issue_id => nil, :project_id => project.id,
+                                             :title => page.title,
+                                             :snippet => snippet(page.content.text),
+                                             :updated_on => page.updated_on)
+      end
+      count
+    end
+
+    def upsert(kind, record_id, issue_id:, project_id:, title:, snippet:, updated_on:)
+      entry = SenseiIndexEntry.find_or_initialize_by(:kind => kind, :record_id => record_id,
+                                                    :model => model)
+      return false if entry.persisted? && entry.source_updated_on.to_s == updated_on.to_s
+
+      vector = embed("#{title}\n#{snippet}")
+      return false if vector.nil?
+
+      entry.issue_id = issue_id
+      entry.project_id = project_id
+      entry.title = title.to_s
+      entry.snippet = snippet.to_s
+      entry.source_updated_on = updated_on.to_s
+      entry.values = vector
+      entry.save!
+      true
+    end
+
+    def embed(text)
+      return nil if text.to_s.strip.length < 3
+
+      @client.embed(text, :model => model)
+    rescue StandardError => e
+      Rails.logger.warn("redmine_sensei: embedding failed: #{e.class}: #{e.message}")
+      nil
+    end
+
+    def snippet(text)
+      flat = text.to_s.split("\n").map(&:strip).reject(&:empty?).join(' ')
+      flat.length > 500 ? flat[0, 500] : flat
+    end
+
+    def wiki_enabled?(project)
+      project.module_enabled?(:wiki) && project.wiki.present?
+    end
+
+    def model
+      @settings['embedding_model'].to_s.strip
+    end
+  end
+end

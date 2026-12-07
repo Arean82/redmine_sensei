@@ -11,7 +11,7 @@ module RedmineSensei
     # Loading the assets on every Redmine page would cost every user two
     # requests for a UI they are not looking at, so the hook decides first.
     def view_layouts_base_html_head(context = {})
-      return '' unless sensei_page?(context[:controller])
+      return '' unless assets_needed?(context[:controller])
 
       [
         stylesheet_link_tag('redmine_sensei', :plugin => 'redmine_sensei'),
@@ -20,6 +20,13 @@ module RedmineSensei
     end
 
     private
+
+    # The mode is checked here, not only in the menus: an installation that
+    # switches from AI-first back to Default must stop shipping the assistant
+    # asset, not merely stop showing the assistant.
+    def assets_needed?(controller)
+      sensei_page?(controller) || RedmineSensei.global_surface?
+    end
 
     def sensei_page?(controller)
       return false unless controller

@@ -17,9 +17,133 @@ in *Administration → Plugins* is always this one. A release bumps that constan
 adds a section here, and updates the version line in the README — in the same
 commit.
 
-## [Unreleased]
+## [1.6.0] - 2026-12-07
 
-Nothing yet.
+The AI-first release: two modes, an Ask panel, retrieval, skills and read-only
+tools, and per-project enablement with a per-user quota. The boundary does not
+move — nothing in the new surfaces writes to an issue. Release notes:
+`docs/release-notes/1.6.0.md`.
+
+### Added
+
+- **Mode setting** (slice 1 of the AI-first work). `enabled` stays the on/off
+  switch; a new `mode` setting beside it offers `default` (today's behaviour) and
+  `ai_first`. The mode is normalised on read, so an unknown or missing value is
+  always `default` and an upgraded installation never lands in an undefined
+  state.
+- Predicates `default_mode?`, `ai_first?`, `skills?`, `chat?`, `retrieval?` and
+  `global_surface?`. The capability predicates return false while the components
+  behind them are unbuilt, so selecting AI-first today changes nothing and cannot
+  expose half a feature.
+- A `mode_changed` audit entry, written only when the stored value actually
+  changes, with the previous and new mode and the actor. Redmine gives plugins no
+  callback on the generic settings action, so this is observed by prepending
+  `RedmineSensei::SettingsPatch` to `SettingsController`; an audit failure is
+  logged and never costs the administrator their save.
+- The mode row is hidden while the plugin is disabled, and the layout hook now
+  asks `global_surface?` before emitting assets, so switching back from AI-first
+  stops shipping the assistant asset rather than merely hiding the assistant.
+- **Admin governance** (slice 7). A new `use_sensei_chat` project permission
+  gates the Ask panel and skill invocation separately from the review
+  permissions, so a project can allow governed automation without letting anyone
+  talk to the assistant. `sensei_skill_projects` decides per project which skills
+  are available, with no row meaning "not enabled".
+- **Test invoke** on the Skills screen runs one skill against one issue and shows
+  what was accepted, what the policy dropped and what it refused. It stores
+  nothing, so pressing the button cannot create review work.
+- **Per-user cost.** `sensei_usages` counts calls and tokens per person per day;
+  `user_daily_call_limit` caps assistant questions per user, and the runs screen
+  lists today's usage. Chat spend follows people, not rules, so the per-rule
+  budget could not answer that question.
+- **Ask panel** (slice 6), project-scoped by decision: `GET /projects/:id/sensei_chat`
+  in a project menu entry, available in AI-first only. The panel keeps one
+  conversation per user per project in `sensei_chats` and `sensei_chat_messages`,
+  answers from records the asking user may read, and lists every citation with
+  its score.
+- **Streaming**: `LlmClient#chat_stream` reads server-sent events and yields each
+  content delta; the parser is a class method so it is tested without a socket. A
+  provider that does not stream still returns the whole answer.
+- **A change suggested in chat is a proposal, never a write.** The reply may carry
+  a `proposal` object; it goes through `Policy` against an enabled rule of the
+  project and, if anything survives, becomes an ordinary pending proposal with a
+  `proposed` audit entry marked `source: chat`. A field outside the rule's
+  whitelist is dropped, and nothing reaches the issue until a reviewer approves.
+- **Retrieval** (slice 5). `RedmineSensei::Retriever` indexes issues, their
+  comments and wiki pages of one project into `sensei_index_entries` as JSON
+  vectors — no database extension — and answers ask-style queries by cosine
+  similarity. Results are filtered by what the asking user may see *before* any
+  comparison, so a private issue can never surface, not even as a score.
+  Indexing is explicit (`rake redmine_sensei:index PROJECT=…`) because it costs
+  provider calls; searching is available as `rake redmine_sensei:search Q=…` and
+  at `GET /projects/:id/sensei_search` in HTML and JSON.
+- **Bounded tool loop** (slice 4). A rule may now name read-only tools; the
+  analysis becomes a multi-turn conversation in which the model asks for data and
+  the plugin answers. The loop is bounded three ways — `max_tool_calls` per
+  analysis (0 disables it), `tool_timeout` seconds per call, and every provider
+  turn counts toward the same daily budget — and each invocation is recorded on
+  the run as name, arguments, duration and result size, never the result body.
+- **Six read-only tools**: `search_issues`, `read_issue`, `list_versions`,
+  `assignable_users`, `read_wiki_page` and `find_related` (reusing the embedder).
+  All of them answer as the rule's author, so a tool cannot surface an issue, a
+  comment or a wiki page that person may not read. There are deliberately no write
+  tools: a tool returns data, and writes still go through `Applier` after a human
+  approves.
+- **Skill registry** (slice 3). `RedmineSensei.register_skill` lets any plugin
+  register a capability; `RedmineSensei.skill`, `skill?` and `registered_skills`
+  read it back. Registration is validated and fails loudly: an empty key, a
+  duplicate key, an unknown kind or a tool that no installed plugin defines all
+  raise at registration rather than at analysis time. Skills are frozen once
+  registered, and `reset_skills!` runs from `init.rb` so a development reload
+  rebuilds the registry instead of colliding with a stale copy.
+- **Database-defined skills.** `sensei_skills` plus an admin screen at
+  Administration → Sensei skills, listing the skills provided by plugins
+  read-only and letting an administrator create, edit and delete their own. A
+  database skill cannot shadow a code skill, and its tools are validated against
+  the same registry.
+- `RedmineSensei::Tools` — the name registry a skill is validated against. Slice 3
+  defines the registry and no tools; the read-only tools arrive in slice 4.
+- **Skill schema** (slice 2). `sensei_rules` gains `kind` (`field_edit`, `note`,
+  `report`, `classification`, defaulting to `field_edit`), `skill_key`, `version`,
+  `tools_payload` and `inputs_payload`; `sensei_proposals` gains `output_kind`
+  and `output_payload` so a proposal can carry something other than a field map.
+  Every column is additive and defaulted, so existing rules and proposals keep
+  their meaning, and nothing in the pipeline reads the new columns yet.
+- **Safety invariants** (slice 8). `test/unit/safety_invariants_test.rb` holds one
+  test per promise the AI-first design makes, numbered 43–50 in
+  `docs/ARCHITECTURE.md`: a skill cannot widen its rule's field whitelist, no
+  AI-first surface writes to an issue, a tool cannot read past the identity the
+  run belongs to, an unknown or writing tool is refused, Default mode cannot
+  reach an AI-first surface or emit its assets, Sensei never mounts on another
+  plugin's hook, retrieval never crosses the project boundary, and record content
+  is sent as data rather than instructions. The invariants section of the
+  architecture document and the README safety table list each one with the test
+  that asserts it.
+
+- **Documentation and release** (slice 9). A **Modes** section and a mode table in
+  the README, a new `docs/SKILLS.md` covering the skill schema, the
+  tool registry and how to register a skill from another plugin, per-mode sections
+  in the user manual (now 22 sections, including the Ask panel, skills and
+  retrieval search), a rewritten `docs/API.md` with the search and Ask endpoints,
+  an architecture update for the seven new tables and the assistant flow, and
+  `docs/release-notes/1.6.0.md`.
+- **Per-project skill enablement** (slice 7, completed). `sensei_skill_projects`
+  now has a writer: the project count on the skills screen links to a checkbox
+  list, the selection is replaced as a whole, and `SkillRunner` refuses a skill
+  that has not been enabled for the issue's project. Before this, the table could
+  only be filled from the console.
+
+### Fixed
+
+- The Ask panel was gated on `view_sensei_proposals` in addition to its own
+  permission, so a role holding `use_sensei_chat` could open the project menu
+  entry and then be refused. It now checks exactly the permission declared for
+  its two actions, and the cross-links it shows are still gated one by one.
+- Retrieval search was reachable in Default mode. It is an AI-first surface and now
+  refuses there, like the Ask panel.
+- `SenseiSkillsControllerTest` reopened `SkillRunner#initialize` to inject a fake
+  client and restored it in `ensure`. The restore depended on the alias still
+  existing, so a later run could see the override; the test now stubs
+  `LlmClient.new` instead and leaves the class untouched.
 
 ## [1.5.0] - 2026-12-07
 

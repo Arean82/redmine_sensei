@@ -205,4 +205,23 @@ class SenseiLlmClientTest < ActiveSupport::TestCase
     assert_nil JSON.parse(@http.requests.last.body)['response_format']
   end
 
+
+  def test_stream_deltas_reads_content_from_sse_chunks
+    chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n" \
+            "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n" \
+            "data: [DONE]\n\n"
+
+    assert_equal %w[Hel lo], RedmineSensei::LlmClient.stream_deltas(chunk)
+  end
+
+  def test_stream_deltas_ignores_comments_and_bad_json
+    chunk = ": keep-alive\nevent: message\ndata: not json\ndata: {\"choices\":[]}\n"
+
+    assert_equal [], RedmineSensei::LlmClient.stream_deltas(chunk)
+  end
+
+  def test_stream_deltas_accepts_a_bare_json_line
+    assert_equal %w[x], RedmineSensei::LlmClient.stream_deltas('{"choices":[{"delta":{"content":"x"}}]}')
+  end
+
 end

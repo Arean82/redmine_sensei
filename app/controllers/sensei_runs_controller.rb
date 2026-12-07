@@ -25,5 +25,9 @@ class SenseiRunsController < ApplicationController
     @run_pages = Paginator.new(@run_count, @limit, params['page'])
     @offset ||= @run_pages.offset
     @runs = scope.limit(@limit).offset(@offset).to_a
+
+    # Assistant usage for today, per person: chat spend follows people, so it does
+    # not belong in the per-rule budget.
+    @usage = SenseiUsage.where(:day => Date.current).includes(:user).order(:user_id).to_a
   end
 end

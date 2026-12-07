@@ -118,6 +118,26 @@ status. That page is the first place to look when no proposals appear.
 
 Log lines are prefixed with `redmine_sensei:`.
 
+## Retrieval index
+
+The search page and the Ask panel read from `sensei_index_entries`, which is
+built only when asked:
+
+```sh
+RAILS_ENV=production bin/bundle exec rake redmine_sensei:index                 # every active project
+RAILS_ENV=production bin/bundle exec rake redmine_sensei:index PROJECT=intranet # one project
+RAILS_ENV=production bin/bundle exec rake redmine_sensei:search Q="timeout"
+```
+
+It costs one embedding call per issue, comment and wiki page, which is why it is a
+command and not a callback. Re-run it after a bulk import, after changing the
+embedding model, or when answers cite stale text. Changing the embedding model
+invalidates nothing automatically: the old rows keep their `model` value and are
+simply not compared against the new vectors.
+
+Both the page and the endpoint are AI-first only; in `default` mode they answer
+`403` and the index is simply unused.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -135,6 +155,11 @@ Log lines are prefixed with `redmine_sensei:`.
 | Approve says "dry run is enabled" | Turn off **Dry run** in the plugin settings. Proposals can still be rejected while it is on. |
 | A proposal cannot be rejected | Only a `pending` proposal can be rejected; `applied` ones are reverted instead. |
 | Nothing happens on issue create | The issue was created by a process that skips callbacks, or the queue has no worker. |
+| The project menu has no *Ask* entry | The plugin is in `default` mode, the module is off for the project, or the role lacks `use_sensei_chat`. |
+| The Ask panel answers 403 | Mode is `default`, or the role lacks `use_sensei_chat`. |
+| Search returns nothing | No index was built (`rake redmine_sensei:index`), the query is shorter than two characters, or no embedding model is configured. |
+| Test invoke says the skill is not enabled | Enable the skill for that project from the skills screen: a new skill starts in no project. |
+| Answers stopped mid-day | The per-user daily question limit is reached (`user_daily_call_limit`). |
 
 ## MCP endpoint
 

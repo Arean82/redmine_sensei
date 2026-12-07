@@ -7,6 +7,12 @@ class SenseiProposal < ActiveRecord::Base
   # an administrator whether the instruction or the model is at fault.
   REJECTION_REASONS = %w[wrong_value bad_wording hallucinated not_needed other].freeze
 
+  # What the proposal carries. field_edit keeps using changes_payload; the other
+  # kinds write their payload into output_payload, so a single table serves both
+  # without the two meanings colliding.
+  OUTPUT_KINDS = %w[field_edit note report classification].freeze
+  DEFAULT_OUTPUT_KIND = 'field_edit'
+
   belongs_to :rule, :class_name => 'SenseiRule', :optional => true
   belongs_to :issue
   belongs_to :project
@@ -16,6 +22,7 @@ class SenseiProposal < ActiveRecord::Base
 
   validates :status, :inclusion => { :in => STATUSES }
   validates :rejection_reason, :inclusion => { :in => REJECTION_REASONS }, :allow_nil => true
+  validates :output_kind, :presence => true, :inclusion => { :in => OUTPUT_KINDS }
 
   scope :rejected_since, ->(time) { where(:status => 'rejected').where('created_at >= ?', time) }
 
@@ -47,6 +54,23 @@ class SenseiProposal < ActiveRecord::Base
   def confidence_for(field)
     value = confidence[field.to_s]
     value.nil? ? nil : value.to_i
+  end
+
+  def output
+    return {} if output_payload.blank?
+
+    parsed = JSON.parse(output_payload)
+    parsed.is_a?(Hash) ? parsed : {}
+  rescue JSON::ParserError
+    {}
+  end
+
+  def output=(value)
+    self[:output_payload] = (value || {}).to_json
+  end
+
+  def field_edit?
+    output_kind == DEFAULT_OUTPUT_KIND
   end
 
   # Candidate duplicates found by embedding similarity: [{issue_id, score}].

@@ -5,13 +5,13 @@ issue, a deterministic policy filters them, a person approves, and the change is
 written through Redmine's own permission and workflow rules — with before/after
 values recorded so it can be reverted.
 
-![Version](https://img.shields.io/badge/version-1.5.0-blue)
+![Version](https://img.shields.io/badge/version-1.6.0-blue)
 ![Redmine](https://img.shields.io/badge/Redmine-6.0%2B-b32024)
 ![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-cc342d)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml)
 
-**Version 1.5.0** · Redmine 6.0+ · MIT
+**Version 1.6.0** · Redmine 6.0+ · MIT
 
 [Repository](https://github.com/Arean82/redmine_sensei) ·
 [Issues](https://github.com/Arean82/redmine_sensei/issues) ·
@@ -25,6 +25,7 @@ values recorded so it can be reverted.
 ## Table of contents
 
 - [Overview](#overview)
+- [Modes](#modes)
 - [Safety model](#safety-model)
 - [Architecture](#architecture)
 - [Feature matrix](#feature-matrix)
@@ -67,6 +68,34 @@ The answer is structural:
 If you want a conversational assistant, use a chat plugin. If you want automation
 you can audit, this is the shape.
 
+## Modes
+
+**Enable Sensei** is the on/off switch. Under it, **Mode** decides how far the
+plugin reaches. The value is normalised on read, so an unknown or missing mode is
+always `default` — an upgrade can never land in an undefined state — and a change
+of value is written to the audit trail as `mode_changed`, with the previous mode,
+the new one and the actor.
+
+| Surface | Default | AI-first |
+| --- | --- | --- |
+| Rules, proposals, review and revert | yes | yes |
+| REST API and MCP endpoint | yes | yes |
+| Skill registry at *Administration → Sensei skills* | yes | yes |
+| Tool loop inside an analysis (`max_tool_calls`, `tool_timeout`) | yes | yes |
+| Ask panel, `/projects/:project_id/sensei_chat` | closed (`403`) | open |
+| Retrieval search, `/projects/:project_id/sensei_search` | closed (`403`) | open |
+| *Ask Sensei* in the project menu | hidden | shown |
+
+Two things the mode deliberately does **not** change: the validation of a write,
+which is `Policy` and `Applier` in every mode, and the permissions a request
+needs. Closing a surface in Default is an extra gate in front of the permission
+check, never a replacement for it.
+
+A skill and its tools belong to a **rule**, and a rule runs in either mode. The
+mode decides which surfaces a person can reach; the rule decides what an analysis
+may do. That is why an installation can keep governed automation on `default`
+forever and never expose a chat panel.
+
 ## Safety model
 
 | Gate | Enforced by | Effect |
@@ -81,6 +110,12 @@ you can audit, this is the shape.
 | Dry run | `Applier` | When on, **no** code path writes to an issue, including approval |
 | Loop prevention | `RedmineSensei.without_dispatch` | Writes made by Sensei cannot trigger another analysis |
 | Budgets | `Budget` | Daily call and token limits, plugin-wide and per rule |
+| Mode gate | `RedmineSensei.ai_first?` | In Default mode every AI-first route, menu entry and asset is closed |
+| Skill whitelist | `SkillRunner` + `Policy` | A skill runs through the rule it is bound to; it cannot propose a field the rule does not allow |
+| Read-only tools | `Tools.execute` | A tool that is not declared read-only raises instead of running, and every tool reads through `Issue.visible` |
+| Tool budget | `max_tool_calls`, `tool_timeout` | The tool loop is bounded per run; a slow tool is killed on timeout |
+| Retrieval isolation | `Retriever#candidates` | Visibility and project are filtered before similarity, so a private or foreign record cannot appear even as a score |
+| Ask and propose | `ChatService` | An answer may suggest a change, which becomes a pending proposal; the chat never writes an issue |
 
 ## Architecture
 
@@ -142,6 +177,21 @@ component, data-model and failure-mode reference:
 | Semantic context | Optional embeddings find similar issues and possible duplicates (no database extension) |
 | Structured output | A JSON Schema per rule; providers that reject it fall back to `json_object`, then to none |
 
+**Assistant (AI-first)**
+
+| Capability | Detail |
+| --- | --- |
+| Ask panel | Project-scoped conversation with cited answers; one conversation per user per project (`use_sensei_chat`) |
+| Grounded answers | Context comes from the retrieval index, filtered by `Issue.visible` before any similarity is computed |
+| Ask, never write | A suggested change becomes a normal pending proposal and is validated by the same `Policy` as an analysis |
+| Retrieval search | `/projects/:id/sensei_search` over issues, comments and wiki pages, HTML and JSON |
+| Indexing | `redmine_sensei:index` builds vectors explicitly; nothing spends provider budget in the background |
+| Skills | Code-registered or database-defined capabilities, each bound to a rule through `skill_key` |
+| Tools | Six read-only built-in tools, bounded by `max_tool_calls` and `tool_timeout`, every read through `Issue.visible` |
+| Per-project skills | `sensei_skill_projects` decides which skills a project may use; no row means not enabled |
+| Test invoke | Run a skill against one issue from the admin screen without creating a proposal |
+| Per-user quota | `user_daily_call_limit` counts questions per person per day in `sensei_usages` |
+
 **Governance**
 
 | Capability | Detail |
@@ -169,7 +219,7 @@ component, data-model and failure-mode reference:
 
 | Capability | Detail |
 | --- | --- |
-| REST API | Proposals: list, show, approve, reject, revert, bulk, plus analysis trigger and model list |
+| REST API | Proposals: list, show, approve, reject, revert, bulk; analysis trigger; model list; retrieval search; Ask panel (AI-first only) |
 | MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` (off by default) |
 | Context providers | Other plugins can append prompt context via `RedmineSensei.register_context_provider` |
 | Provider key | Database setting or `REDMINE_SENSEI_API_KEY`, the environment taking precedence |
@@ -222,7 +272,7 @@ RAILS_ENV=production bin/rails runner \
 Expected (for this release):
 
 ```
-1.5.0
+1.6.0
 ["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
 ```
 
@@ -255,6 +305,7 @@ Production is unaffected either way — it does not load `listen`.
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | Enable Sensei | off | Master switch; nothing is analysed while off |
+| Mode | default | `default` = automation only; `ai_first` also opens the Ask panel and the retrieval search |
 | API endpoint | — | Base URL (`https://api.example.com/v1`) or the full `/chat/completions` URL |
 | API key | — | Sent as `Authorization: Bearer …`; `REDMINE_SENSEI_API_KEY` wins when set |
 | Model | — | Provider's model id. **Detect models** fills suggestions; typing always works |
@@ -279,6 +330,9 @@ Production is unaffected either way — it does not load `listen`.
 | Similarity threshold | 0.80 | Cosine similarity below which a neighbour is ignored |
 | Similar issues shown | 5 | Neighbours pasted into the prompt and stored on the proposal |
 | Examples per kind | 5 | How many rejected and how many accepted proposals are pasted in |
+| Max tool calls | 4 | Upper bound on tool round trips inside one analysis |
+| Tool timeout | 5 s | A tool that runs longer is killed and the run records the timeout |
+| Per-user daily questions | 0 (off) | Ask-panel questions per person per day, counted in `sensei_usages` |
 
 Prefer the environment variable for the key: Redmine stores settings in the
 database, where they end up in dumps and backups.
@@ -300,6 +354,9 @@ REDMINE_SENSEI_API_KEY=sk-...   # set it for the web process and the worker
 | Auto-apply | Honoured only when every change is limited to description, priority or assignee |
 | Budget | Optional per-rule daily call and token limits (0 defers to the plugin setting) |
 | Scheduling | `stale_days` and `cooldown_days`, used by the scheduled trigger |
+| Kind | `field_edit`, `note`, `report` or `classification`; describes the output the rule produces |
+| Skill | Optional `skill_key` binding the rule to a registered skill; its instruction and tools then apply |
+| Tools | Read-only tools the analysis may call, from the registry described in [docs/SKILLS.md](docs/SKILLS.md) |
 | Enabled | Disabled rules are never matched |
 
 The rules page shows pending counts, last run status, and rejection reasons for
@@ -320,6 +377,7 @@ grant permissions to roles (*Administration → Roles and permissions*):
 | `view_sensei_proposals` | Project | See proposals on the issue page, in the list and over the API |
 | `review_sensei_proposals` | Project | Approve, reject, revert, bulk actions, MCP approve/reject |
 | `run_sensei_analysis` | Project | *Analyze now* and the API analysis trigger |
+| `use_sensei_chat` | Project | The Ask panel and skill test invocation — separate from review, so a project can allow automation without letting anyone talk to the assistant |
 | Rule management | Global | Administrators only: a rule decides which fields any project's issues may change |
 
 The cross-project proposal list is administrator-only, because Redmine's
@@ -404,7 +462,13 @@ POST /sensei_proposals/:id/revert.json
 POST /sensei_proposals/bulk.json
 POST /projects/:project_id/sensei/analyze/:issue_id.json
 GET  /sensei_models.json
+GET  /projects/:project_id/sensei_search.json?q=...      # AI-first only
+GET  /projects/:project_id/sensei_chat.json              # AI-first only
+POST /projects/:project_id/sensei_chat.json
 ```
+
+The two AI-first endpoints answer `403` while the plugin is in `default` mode,
+whatever the API user's permissions are.
 
 `409` means the issue changed since the proposal was made; `422` means the write
 was refused; `403` also covers dry run. Full reference with examples:
@@ -489,10 +553,10 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 
 ## Testing
 
-25 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
+39 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
 
 ```
-274 runs, 654 assertions, 0 failures, 0 errors, 0 skips
+392 runs, 969 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh
@@ -502,8 +566,10 @@ REDMINE_PLUGINS_DIRECTORY=/path/to/plugins bin/rails test /path/to/plugins/redmi
 Coverage includes the policy (core and custom fields), applier (apply, revert,
 stale, permission refusal, dry run), analyzer (prompt, dedup, budgets), JSON
 reader, settings, provider client (retries, error mapping, `response_format`
-fallback), pruner, dispatcher, scheduler sweep, MCP tools, locale integrity, and
-every HTML and JSON controller.
+fallback), pruner, dispatcher, scheduler sweep, MCP tools, locale integrity, the
+tool registry and loop, the skill registry and per-project gate, retrieval,
+the Ask panel, the eight AI-first safety invariants, and every HTML and JSON
+controller.
 
 ### Running the suite on a machine that is not CI
 
@@ -605,7 +671,8 @@ and is tagged `vX.Y.Z` with the changelog heading as the message.
 - Update the document that describes what you changed: this file,
   [docs/USER_MANUAL.md](docs/USER_MANUAL.md),
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md),
-  [docs/OPERATIONS.md](docs/OPERATIONS.md) or [docs/SECURITY.md](docs/SECURITY.md).
+  [docs/SKILLS.md](docs/SKILLS.md), [docs/OPERATIONS.md](docs/OPERATIONS.md) or
+  [docs/SECURITY.md](docs/SECURITY.md).
 - Log user-visible changes under `## [Unreleased]` in `CHANGELOG.md` using
   `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`.
 - No regular expressions in the codebase: parsing uses string operations.

@@ -19,6 +19,31 @@
   <noscript><%= submit_tag l(:button_apply) %></noscript>
 <% end %>
 
+<% if @usage.any? %>
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_usage) %></legend>
+    <table class="list">
+      <thead>
+        <tr>
+          <th><%= l(:label_sensei_usage_user) %></th>
+          <th><%= l(:label_sensei_usage_calls) %></th>
+          <th><%= l(:label_sensei_usage_tokens) %></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @usage.each do |row| %>
+          <tr>
+            <td><%= row.user&.name || row.user_id %></td>
+            <td><%= row.calls %></td>
+            <td><%= row.prompt_tokens.to_i + row.completion_tokens.to_i %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    <em class="info"><%= l(:label_sensei_usage_info) %></em>
+  </fieldset>
+<% end %>
+
 <% if @runs.empty? %>
   <p class="nodata"><%= l(:label_sensei_no_runs) %></p>
   <p class="sensei-hint"><%= l(:label_sensei_no_runs_hint) %></p>

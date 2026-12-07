@@ -83,4 +83,51 @@ namespace :redmine_sensei do
     puts "#{results.length} cases, #{failures} failed"
     exit(failures.zero? ? 0 : 1)
   end
+
+  desc 'Index a project for retrieval (PROJECT=identifier, default: every active project)'
+  task :index => :environment do
+    unless RedmineSensei::Retriever.new.available?
+      warn 'set an embedding model in the plugin settings first'
+      exit 1
+    end
+
+    identifier = ENV['PROJECT'].to_s.strip
+    projects = identifier.empty? ? Project.active.to_a : Project.where(:identifier => identifier).to_a
+    if projects.empty?
+      warn "no project matched #{identifier.inspect}"
+      exit 1
+    end
+
+    projects.each do |project|
+      counts = RedmineSensei::Retriever.new.index!(:project => project, :identity => User.current)
+      puts format('%-30s issues=%d comments=%d wiki=%d', project.identifier,
+                  counts[:issue], counts[:comment], counts[:wiki])
+    end
+  end
+
+  desc 'Search the index (Q=text, PROJECT=identifier optional, LIMIT=n)'
+  task :search => :environment do
+    query = ENV['Q'].to_s.strip
+    if query.empty?
+      warn 'pass Q="some words"'
+      exit 1
+    end
+
+    project = ENV['PROJECT'].to_s.strip
+    project = Project.find_by(:identifier => project) unless project.empty?
+    limit = ENV['LIMIT'].to_i
+    limit = 10 if limit <= 0
+
+    hits = RedmineSensei::Retriever.new.search(query, :identity => User.current,
+                                                      :project => project, :limit => limit)
+    if hits.empty?
+      puts 'no matches'
+      next
+    end
+
+    hits.each do |hit|
+      puts format('%-8s %-6s %-6.3f %s', hit.kind, hit.record_id, hit.score, hit.title)
+    end
+  end
+
 end

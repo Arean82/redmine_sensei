@@ -1,0 +1,7 @@
+<h2><%= l(:label_sensei_skill_new) %></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_skills), sensei_skills_path %>
+</div>
+
+<%= render :partial => 'sensei_skills/form', :locals => { :skill => @skill } %>

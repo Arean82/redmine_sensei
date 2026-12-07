@@ -7,6 +7,11 @@ class SenseiRulesController < ApplicationController
   before_action :find_rule, :only => [:edit, :update, :destroy]
 
   def index
+    # Reconciles the mode the plugin last saw with the one stored now, so a change
+    # made on the settings page leaves an audit entry without patching Redmine's
+    # settings controller.
+    RedmineSensei::ModeAudit.observe!
+
     @rules = SenseiRule.order(:name).includes(:project).to_a
     @pending_counts = SenseiProposal.pending.group(:rule_id).count
     @last_runs = SenseiRun.where(:rule_id => @rules.map(&:id)).order(:id)
@@ -63,7 +68,7 @@ class SenseiRulesController < ApplicationController
     permitted = params.require(:sensei_rule).permit(
       :name, :project_id, :trigger_event, :instruction, :enabled, :auto_apply,
       :daily_call_limit, :daily_token_limit, :stale_days, :cooldown_days,
-      :allowed_fields => []
+      :allowed_fields => [], :tools => []
     )
     permitted[:enabled] = permitted[:enabled].to_s == '1' if permitted.key?(:enabled)
     permitted[:auto_apply] = permitted[:auto_apply].to_s == '1' if permitted.key?(:auto_apply)

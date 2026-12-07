@@ -8,9 +8,20 @@ X-Redmine-API-Key: <user api key>
 ```
 
 or the `key` query parameter. The user behind the key needs the same permissions
-as in the web interface: `view_sensei_proposals`, `review_sensei_proposals` and
-`run_sensei_analysis`, granted through a role on a project with the **Sensei**
-module enabled.
+as in the web interface, granted through a role on a project with the **Sensei**
+module enabled:
+
+| Permission | Endpoints |
+| --- | --- |
+| `view_sensei_proposals` | `GET /sensei_proposals(/…).json`, `GET /projects/:project_id/sensei_search.json` |
+| `review_sensei_proposals` | `approve`, `reject`, `revert`, `bulk`, MCP approve/reject |
+| `run_sensei_analysis` | `POST /projects/:project_id/sensei/analyze/:issue_id.json` |
+| `use_sensei_chat` | `GET`/`POST /projects/:project_id/sensei_chat.json` |
+
+Two endpoints additionally require **AI-first mode** and answer `403` in `default`
+mode whatever the key's permissions are: the retrieval search and the Ask panel.
+Administrators get the model list and the MCP endpoint; the skills and rules
+screens have no JSON API.
 
 Errors follow Redmine's shape and stop at the first problem:
 
@@ -23,7 +34,7 @@ Errors follow Redmine's shape and stop at the first problem:
 | 200 | Success |
 | 201 | Analysis ran |
 | 401 | Missing or invalid API key |
-| 403 | The user may not do this here, or dry run is enabled |
+| 403 | The user may not do this here, dry run is enabled, or an AI-first endpoint was called in `default` mode |
 | 404 | No such proposal, project or issue |
 | 409 | The issue changed since the proposal was made |
 | 422 | The write was refused (permission, workflow, validation) |
@@ -154,6 +165,73 @@ when the provider fails or does not implement `/models`.
 (field name to percentage), `min_confidence`, and `rejection_reason` — one of the five codes after a rejection, `null` otherwise,
 so a client can always read the key. The HTML page also shows the value recorded
 before the proposal was made; the JSON payload does not expose that baseline.
+
+## Search the retrieval index
+
+```
+GET /projects/:project_id/sensei_search.json?q=recipe+broken&limit=10
+```
+
+AI-first only; needs `view_sensei_proposals` on the project. `q` shorter than two
+characters, or an installation without an embedding model, returns an empty
+result set rather than an error. `limit` defaults to 10 and is capped at 50.
+
+```json
+{
+  "query": "recipe broken",
+  "results": [
+    { "kind": "issue", "record_id": 42, "issue_id": 42,
+      "title": "Cannot print recipe", "snippet": "printing is broken", "score": 0.8712 }
+  ]
+}
+```
+
+`kind` is `issue`, `comment` or `wiki`. `issue_id` is present for issues and
+comments and `null` for wiki pages. `score` is cosine similarity; results are
+ordered by it. Every result is a record the key's user may read — visibility is
+applied before the vectors are compared, so a private issue never appears, not
+even as a score.
+
+## Ask panel
+
+```
+GET  /projects/:project_id/sensei_chat.json
+POST /projects/:project_id/sensei_chat.json?question=why+is+%231+blocked
+```
+
+AI-first only; needs `use_sensei_chat` on the project. `GET` returns the
+conversation of the key's user, newest last:
+
+```json
+{ "messages": [
+    { "id": 7, "role": "user", "content": "why is #1 blocked", "citations": [],
+      "proposal_id": null, "created_at": "2026-12-07T09:12:02.000Z" },
+    { "id": 8, "role": "assistant", "content": "Issue #1 is blocked by #4.",
+      "citations": [ { "kind": "issue", "record_id": 1, "issue_id": 1,
+                       "title": "Login fails", "score": 0.83 } ],
+      "proposal_id": null, "created_at": "2026-12-07T09:12:09.000Z" } ] }
+```
+
+`POST` asks a question and returns the answer. The question is also stored as a
+message, so the next `GET` shows it.
+
+```json
+{ "answer": "Issue #1 is blocked by #4. Raise its priority.",
+  "citations": [ { "kind": "issue", "record_id": 1, "issue_id": 1,
+                   "title": "Login fails", "score": 0.83 } ],
+  "proposal_id": 31 }
+```
+
+- `200` with the answer; `proposal_id` is `null` when the model suggested
+  nothing, and otherwise the id of a **pending** proposal the caller still has to
+  have reviewed.
+- `422` when the question is blank, the provider is not configured, or the
+  per-user daily question limit is reached (`error` carries the reason).
+- `403` in `default` mode, or without `use_sensei_chat`.
+
+Nothing in this endpoint writes to an issue. A suggested change goes through
+`Policy` against an enabled rule of the project, exactly like an analysis result,
+and lands in the review queue with `model: "chat"`.
 
 ## MCP endpoint
 

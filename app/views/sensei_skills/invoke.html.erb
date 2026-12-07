@@ -1,0 +1,25 @@
+<h2><%= l(:label_sensei_skill_invoke) %> &middot; <%= h(@skill.label) %></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_skills), sensei_skills_path %>
+</div>
+
+<div class="box tabular">
+  <p><label><%= l(:label_sensei_skill_key) %></label><code><%= h(@skill.key) %></code></p>
+  <p><label><%= l(:field_issue) %></label><%= link_to_issue(@issue) %></p>
+  <p><label><%= l(:label_sensei_rule) %></label><%= h(@rule.name) %></p>
+  <% if @outcome.error %>
+    <p><label><%= l(:label_sensei_error) %></label><%= h(@outcome.error) %></p>
+  <% else %>
+    <p><label><%= l(:label_sensei_skill_rationale) %></label><%= h(@outcome.content) %></p>
+    <p><label><%= l(:label_sensei_skill_accepted) %></label>
+      <%= @outcome.accepted.any? ? h(@outcome.accepted.join(', ')) : l(:label_sensei_none) %></p>
+    <p><label><%= l(:label_sensei_skill_rejected) %></label>
+      <%= @outcome.rejected.any? ? h(@outcome.rejected.join(', ')) : l(:label_sensei_none) %></p>
+    <% if @outcome.errors.any? %>
+      <p><label><%= l(:label_sensei_skill_invalid) %></label><%= h(@outcome.errors.join(', ')) %></p>
+    <% end %>
+  <% end %>
+</div>
+
+<p class="nodata"><%= l(:label_sensei_skill_invoke_note) %></p>

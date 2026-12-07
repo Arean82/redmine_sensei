@@ -1,0 +1,52 @@
+<%= labelled_form_for skill, :url => skill.new_record? ? sensei_skills_path : sensei_skill_path(skill),
+                      :html => { :method => skill.new_record? ? :post : :put } do |f| %>
+  <%= error_messages_for 'skill' %>
+
+  <div class="box tabular">
+    <p><%= f.text_field :key, :size => 40, :required => true %>
+      <em class="info"><%= l(:label_sensei_skill_key_info) %></em></p>
+    <p><%= f.text_field :label, :size => 60, :required => true %></p>
+    <p><%= f.text_area :description, :rows => 3, :cols => 60 %>
+      <em class="info"><%= l(:label_sensei_skill_description_info) %></em></p>
+
+    <p>
+      <%= f.select :kind,
+                   RedmineSensei::SkillRegistry::KINDS.map { |kind| [l("sensei.kind.#{kind}", default: kind), kind] } %>
+      <em class="info"><%= l(:label_sensei_skill_kind_info) %></em>
+    </p>
+
+    <p>
+      <label for="sensei_skill_tools"><%= l(:label_sensei_skill_tools) %></label>
+      <% if RedmineSensei::Tools.names.empty? %>
+        <span class="nodata"><%= l(:label_sensei_no_tools_registered) %></span>
+      <% else %>
+        <% RedmineSensei::Tools.names.each do |tool| %>
+          <label class="floating" for="sensei_skill_tools_<%= tool %>">
+            <%= check_box_tag 'sensei_skill[tools][]', tool, skill.tools.include?(tool),
+                              :id => "sensei_skill_tools_#{tool}" %>
+            <%= tool %>
+          </label>
+        <% end %>
+      <% end %>
+      <em class="info"><%= l(:label_sensei_skill_tools_info) %></em>
+    </p>
+
+    <p><%= f.text_area :instruction, :rows => 6, :cols => 70 %>
+      <em class="info"><%= l(:label_sensei_skill_instruction_info) %></em></p>
+
+    <p>
+      <label for="sensei_skill_examples"><%= l(:label_sensei_skill_examples) %></label>
+      <%= text_area_tag 'sensei_skill[examples][]',
+                        skill.examples.join("\n"), :rows => 4, :cols => 70,
+                        :id => 'sensei_skill_examples' %>
+      <em class="info"><%= l(:label_sensei_skill_examples_info) %></em>
+    </p>
+
+    <p><%= f.check_box :enabled %></p>
+    <p><%= f.check_box :read_only %>
+      <em class="info"><%= l(:label_sensei_skill_read_only_info) %></em></p>
+  </div>
+
+  <%= submit_tag l(:button_save) %>
+  <%= link_to l(:button_cancel), sensei_skills_path %>
+<% end %>

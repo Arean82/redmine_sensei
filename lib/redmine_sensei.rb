@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module RedmineSensei
-  VERSION = '1.5.0'
+  VERSION = '1.6.0'
 
   # Rails' thread-local store is per-thread and reset per test, unlike a class
   # variable, so a failed run can never leave the suppression flag stuck on for
@@ -47,10 +47,15 @@ module RedmineSensei
     'auto_apply_min_confidence' => '0',
     'learn_from_feedback' => '1',
     'feedback_example_limit' => '5',
+    'mode' => 'default',
+    'mode_seen' => '',
     'semantic_context' => '0',
     'embedding_model' => '',
     'similarity_threshold' => '0.80',
-    'similarity_examples' => '5'
+    'similarity_examples' => '5',
+    'max_tool_calls' => '4',
+    'tool_timeout' => '5',
+    'user_daily_call_limit' => '0'
   }.freeze
 
   # Reasons an analysis can be started outside an issue save. They are not rule
@@ -58,6 +63,12 @@ module RedmineSensei
   # project, whatever its trigger_event is. Without this distinction those runs
   # matched no rule at all, because for_event builds "issue_<event>".
   MANUAL_EVENTS = %w[manual scheduled].freeze
+
+  # Two capability levels behind the on/off switch. `enabled` decides whether the
+  # plugin runs at all; `mode` decides how far it reaches. Mode changes what is
+  # shown and what may be read, never whether a write is validated.
+  MODES = %w[default ai_first].freeze
+  DEFAULT_MODE = 'default'
 
   # Lets an operator keep the key out of the database entirely.
   API_KEY_ENV = 'REDMINE_SENSEI_API_KEY'
@@ -171,6 +182,43 @@ module RedmineSensei
       5
     end
 
+    # The stored value is normalised on read: an unknown or missing mode is the
+    # default one, so an installation upgraded from a version without modes never
+    # gets an undefined state.
+    def mode(source = settings)
+      value = source['mode'].to_s
+      MODES.include?(value) ? value : DEFAULT_MODE
+    end
+
+    def default_mode?(source = settings)
+      mode(source) == 'default'
+    end
+
+    def ai_first?(source = settings)
+      mode(source) == 'ai_first'
+    end
+
+    # Capabilities that only exist in AI-first mode. They are deliberately false
+    # while the components behind them are still being built, so a mode switch
+    # can never expose half a feature.
+    def skills?(source = settings)
+      ai_first?(source) && false
+    end
+
+    def chat?(source = settings)
+      ai_first?(source) && false
+    end
+
+    def retrieval?(source = settings)
+      ai_first?(source) && false
+    end
+
+    # True once an AI-first part exists that needs a surface on every page. Kept
+    # as one predicate so the layout hook asks this instead of guessing.
+    def global_surface?(source = settings)
+      chat?(source)
+    end
+
     # Semantic context is opt-in: it needs an embedding model and it sends issue
     # text to the provider a second time.
     def semantic_context?(source = settings)
@@ -194,6 +242,41 @@ module RedmineSensei
       number.negative? ? 0 : [number, 20].min
     rescue ArgumentError
       5
+    end
+
+    # Upper bound on tool calls in one analysis. 0 disables the tool loop even if
+    # a rule names tools, which is the safe way to turn tools off in a hurry.
+    def max_tool_calls(source = settings)
+      value = source['max_tool_calls'].to_s.strip
+      return 4 if value.empty?
+
+      number = Integer(value, 10)
+      number.negative? ? 0 : [number, 20].min
+    rescue ArgumentError
+      4
+    end
+
+    # Seconds a single tool may take before it is abandoned.
+    def tool_timeout(source = settings)
+      value = source['tool_timeout'].to_s.strip
+      return 5 if value.empty?
+
+      number = Integer(value, 10)
+      number.positive? ? [number, 60].min : 5
+    rescue ArgumentError
+      5
+    end
+
+    # Per-user daily ceiling for the assistant. 0 means no ceiling; the plugin
+    # budget still applies.
+    def user_daily_call_limit(source = settings)
+      value = source['user_daily_call_limit'].to_s.strip
+      return 0 if value.empty?
+
+      number = Integer(value, 10)
+      number.negative? ? 0 : number
+    rescue ArgumentError
+      0
     end
 
     # True when a rule only proposes ids that classification can settle.
@@ -236,6 +319,30 @@ module RedmineSensei
       return unless block_given?
 
       context_providers[name.to_sym] = block
+    end
+
+    # Skills: a rule may be bound to one of these by its skill_key. Code skills
+    # come from other plugins or from this one; database skills are edited in the
+    # admin screen. Same reload contract as the context providers below.
+    def register_skill(key, **options)
+      SkillRegistry.register(key, **options)
+    end
+
+    # Distinct from skills? above, which answers "does this mode expose skills".
+    def registered_skills
+      SkillRegistry.all
+    end
+
+    def skill(key)
+      SkillRegistry.fetch(key)
+    end
+
+    def skill?(key)
+      SkillRegistry.exists?(key)
+    end
+
+    def reset_skills!
+      SkillRegistry.reset!
     end
 
     # Called by Redmine's to_prepare block on every reload in development: a

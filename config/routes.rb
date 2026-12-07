@@ -15,9 +15,23 @@ resources :sensei_proposals, :only => [:index, :show] do
   end
 end
 
+get 'projects/:project_id/sensei_search', :to => 'sensei_search#index', :as => 'project_sensei_search'
+
+get  'projects/:project_id/sensei_chat', :to => 'sensei_chat#show', :as => 'project_sensei_chat'
+post 'projects/:project_id/sensei_chat', :to => 'sensei_chat#create'
+
 post 'projects/:project_id/sensei/analyze/:issue_id', :to => 'sensei_analysis#create', :as => 'sensei_analyze_issue'
 
 resources :sensei_rules
+resources :sensei_skills do
+  collection do
+    # Code skills have no database id, so invocation is addressed by key.
+    post 'invoke/:skill_key', :action => :invoke, :as => :invoke
+    # Same reason: which projects may use a skill is addressed by key.
+    get   'projects/:skill_key', :action => :projects, :as => :projects
+    patch 'projects/:skill_key', :action => :update_projects
+  end
+end
 resources :sensei_runs, :only => [:index]
 
 get 'sensei_models', :to => 'sensei_models#index', :as => 'sensei_models'

@@ -2,6 +2,12 @@
 
 require 'redmine'
 
+# Skills and tools are registered by this plugin and by others. Redmine re-runs
+# initializers on every development reload, so the registry starts empty and is
+# rebuilt by whichever plugin registers again.
+RedmineSensei.reset_skills!
+RedmineSensei::BuiltinTools.register_all!
+
 Redmine::Plugin.register :redmine_sensei do
   name 'Redmine Sensei'
   author 'Arean Narrayan'
@@ -29,12 +35,34 @@ Redmine::Plugin.register :redmine_sensei do
     permission :run_sensei_analysis, {
       sensei_analysis: [:create]
     }
+    # The Ask panel and skill invocation are their own capability, so a project can
+    # allow governed automation without letting anyone talk to the assistant.
+    permission :use_sensei_chat, {
+      sensei_chat: [:show, :create],
+      sensei_skills: [:invoke]
+    }
   end
 
   menu :admin_menu, :sensei_rules,
        { controller: 'sensei_rules', action: 'index' },
        caption: :label_sensei_rules,
        html: { class: 'icon' },
+       plugin: :redmine_sensei
+
+  menu :admin_menu, :sensei_skills,
+       { controller: 'sensei_skills', action: 'index' },
+       caption: :label_sensei_skills,
+       html: { class: 'icon' },
+       plugin: :redmine_sensei
+
+  # The caption is resolved per request so the entry disappears in Default mode
+  # instead of leading to a panel that refuses.
+  menu :project_menu, :sensei_chat,
+       { controller: 'sensei_chat', action: 'show' },
+       if: proc { RedmineSensei.ai_first? },
+       caption: :label_sensei_chat,
+       after: :sensei_proposals,
+       param: :project_id,
        plugin: :redmine_sensei
 
   menu :project_menu, :sensei_proposals,
@@ -53,6 +81,13 @@ Issue.include(RedmineSensei::IssuePatch) unless Issue.include?(RedmineSensei::Is
 # not include this plugin's helper. Without this the hook raises on its first call.
 # Naming the constant also makes Zeitwerk load the listener at boot, which is what
 # registers it on Redmine's view hook in environments without eager loading.
+# Observes the mode change on the generic plugin settings action. Applied at
+# runtime from this initializer, so uninstalling the plugin removes it with the
+# plugin; Redmine's own file is never edited.
+unless SettingsController.include?(RedmineSensei::SettingsPatch)
+  SettingsController.prepend(RedmineSensei::SettingsPatch)
+end
+
 unless IssuesController._helpers.include?(SenseiProposalsHelper)
   IssuesController.helper(SenseiProposalsHelper)
 end

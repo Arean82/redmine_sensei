@@ -3,10 +3,21 @@
     settings form, so it must not contain a <form> of its own. %>
 <% settings = RedmineSensei.settings %>
 <div class="box tabular">
-  <p>
+  <p data-sensei-enabled-row>
     <label for="settings_enabled"><%= l(:label_sensei_enabled) %></label>
-    <%= check_box_tag 'settings[enabled]', '1', settings['enabled'].to_s == '1' %>
+    <%= check_box_tag 'settings[enabled]', '1', settings['enabled'].to_s == '1', :data => { :sensei_enabled_toggle => true } %>
     <em class="info"><%= l(:label_sensei_enabled_info) %></em>
+  </p>
+
+  <p class="sensei-mode-row" data-sensei-mode-row>
+    <label for="settings_mode"><%= l(:label_sensei_mode) %></label>
+    <%= select_tag 'settings[mode]',
+                   options_for_select(
+                     RedmineSensei::MODES.map { |mode| [l("sensei.mode.#{mode}"), mode] },
+                     RedmineSensei.mode(settings)
+                   ) %>
+    <em class="info"><%= l(:label_sensei_mode_info) %></em>
+    <em class="info"><%= l(:label_sensei_mode_ai_first_pending) %></em>
   </p>
 
   <hr>
@@ -123,6 +134,18 @@
   </p>
 
   <p>
+    <label for="settings_max_tool_calls"><%= l(:label_sensei_max_tool_calls) %></label>
+    <%= text_field_tag 'settings[max_tool_calls]', settings['max_tool_calls'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_max_tool_calls_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_tool_timeout"><%= l(:label_sensei_tool_timeout) %></label>
+    <%= text_field_tag 'settings[tool_timeout]', settings['tool_timeout'], :size => 5 %>
+    <em class="info"><%= l(:label_sensei_tool_timeout_info) %></em>
+  </p>
+
+  <p>
     <label for="settings_semantic_context"><%= l(:label_sensei_semantic_context) %></label>
     <%= check_box_tag 'settings[semantic_context]', '1', settings['semantic_context'].to_s == '1' %>
     <em class="info"><%= l(:label_sensei_semantic_context_info) %></em>
@@ -159,6 +182,12 @@
   </p>
 
   <hr>
+
+  <p>
+    <label for="settings_user_daily_call_limit"><%= l(:label_sensei_user_daily_call_limit) %></label>
+    <%= text_field_tag 'settings[user_daily_call_limit]', settings['user_daily_call_limit'], :size => 6 %>
+    <em class="info"><%= l(:label_sensei_user_daily_call_limit_info) %></em>
+  </p>
 
   <p>
     <label for="settings_mcp_enabled"><%= l(:label_sensei_mcp_enabled) %></label>

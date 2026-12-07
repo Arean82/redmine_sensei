@@ -79,9 +79,26 @@
     });
   }
 
+  // The mode is only meaningful while the plugin is enabled, so the row is
+  // hidden when the master switch is off. Server side still normalises any value
+  // it receives, so hiding the row is presentation only.
+  function initModeRow() {
+    var toggle = document.querySelector('[data-sensei-enabled-toggle]');
+    var row = document.querySelector('[data-sensei-mode-row]');
+    if (!toggle || !row) { return; }
+
+    function refresh() {
+      row.style.display = toggle.checked ? '' : 'none';
+    }
+
+    toggle.addEventListener('change', refresh);
+    refresh();
+  }
+
   ready(function () {
     initBulk();
     initAutoSubmit();
     initLongText();
+    initModeRow();
   });
 })();

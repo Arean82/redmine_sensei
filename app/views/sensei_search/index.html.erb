@@ -1,0 +1,46 @@
+<h2><%= l(:label_sensei_search) %></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_proposals), project_sensei_proposals_path(@project) %>
+</div>
+
+<%= form_tag project_sensei_search_path(@project), :method => :get do %>
+  <p>
+    <%= text_field_tag 'q', @query, :size => 50, :placeholder => l(:label_sensei_search_placeholder) %>
+    <%= submit_tag l(:button_submit) %>
+  </p>
+<% end %>
+
+<% if !RedmineSensei::Retriever.new.available? %>
+  <p class="nodata"><%= l(:label_sensei_search_not_configured) %></p>
+<% elsif @query.empty? %>
+  <p class="nodata"><%= l(:label_sensei_search_prompt) %></p>
+<% elsif @hits.empty? %>
+  <p class="nodata"><%= l(:label_sensei_search_no_results) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_search_kind) %></th>
+        <th><%= l(:label_sensei_search_result) %></th>
+        <th><%= l(:label_sensei_similarity) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @hits.each do |hit| %>
+        <tr>
+          <td><%= l("sensei.search_kind.#{hit.kind}", default: hit.kind) %></td>
+          <td>
+            <% if hit.issue_id %>
+              <%= link_to_issue(Issue.find_by(:id => hit.issue_id)) if Issue.find_by(:id => hit.issue_id) %>
+              &middot;
+            <% end %>
+            <%= h(hit.title) %>
+            <div class="sensei-search-snippet"><%= h(hit.snippet) %></div>
+          </td>
+          <td><%= hit.score %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

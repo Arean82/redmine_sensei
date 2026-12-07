@@ -62,6 +62,22 @@
 
     <hr>
 
+    <p>
+      <label><%= l(:label_sensei_skill_tools) %></label>
+      <% if RedmineSensei::Tools.names.empty? %>
+        <span class="nodata"><%= l(:label_sensei_no_tools_registered) %></span>
+      <% else %>
+        <% RedmineSensei::Tools.names.each do |tool| %>
+          <label class="floating" for="sensei_rule_tools_<%= tool %>">
+            <%= check_box_tag 'sensei_rule[tools][]', tool, rule.tools.include?(tool),
+                              :id => "sensei_rule_tools_#{tool}" %>
+            <%= tool %>
+          </label>
+        <% end %>
+      <% end %>
+      <em class="info"><%= l(:label_sensei_rule_tools_info) %></em>
+    </p>
+
     <p><%= f.text_area :instruction, :rows => 6, :cols => 80, :required => true %></p>
     <p><em class="info"><%= l(:label_sensei_instruction_info) %></em></p>
 

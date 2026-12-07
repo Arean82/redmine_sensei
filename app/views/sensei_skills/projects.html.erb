@@ -1,0 +1,29 @@
+<h2><%= l(:label_sensei_skill_projects) %> — <code><%= h(@skill.key) %></code></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_skills), sensei_skills_path, :class => 'icon icon-list' %>
+</div>
+
+<p class="nodata"><%= l(:label_sensei_skill_projects_info) %></p>
+
+<%= form_tag projects_sensei_skills_path(@skill.key), :method => :patch, :id => 'sensei-skill-projects-form' do %>
+  <% if @projects.empty? %>
+    <p class="nodata"><%= l(:label_sensei_skill_projects_none) %></p>
+  <% else %>
+    <div class="box tabular">
+      <p>
+        <label><%= l(:label_sensei_skill_projects) %></label>
+        <span class="sensei-skill-projects">
+          <% @projects.each do |project| %>
+            <label class="sensei-project-choice">
+              <%= check_box_tag 'project_ids[]', project.id, @project_ids.include?(project.id),
+                                :id => "sensei-skill-project-#{project.id}" %>
+              <%= h(project.name) %>
+            </label>
+          <% end %>
+        </span>
+      </p>
+    </div>
+    <p><%= submit_tag l(:button_save) %></p>
+  <% end %>
+<% end %>

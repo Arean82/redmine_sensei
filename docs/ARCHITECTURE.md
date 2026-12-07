@@ -15,6 +15,17 @@ happens when a step fails.
 | `RedmineSensei::ResponseSchema` | JSON Schema for one rule's answer: known keys, integer ids, enums for what exists. |
 | `RedmineSensei::Embedder` | Optional embeddings: caches vectors per issue, finds neighbours by cosine similarity. |
 | `RedmineSensei::Evaluation` | Replays recorded model answers through the pipeline; used by `rake redmine_sensei:evaluate` and CI. |
+| `RedmineSensei::ToolLoop` | Bounded conversation that may call read-only tools; records one `Invocation` per call. |
+| `RedmineSensei::Tools` | The tool name registry and the only place a tool is executed: read-only and timeout enforced here. |
+| `RedmineSensei::BuiltinTools` | The six shipped tools, every one of them through `Issue.visible`. |
+| `RedmineSensei::ToolContext` | What a tool may know: issue, identity, rule, run. Not the controller. |
+| `RedmineSensei::SkillRegistry` | Merges code-registered and database skills into one list; a database skill cannot shadow a code one. |
+| `RedmineSensei::Skill` | Frozen value object for one capability: instruction, tools, examples, kind. |
+| `RedmineSensei::SkillRunner` | Runs one skill against one issue; `persist: false` is the admin test invoke. |
+| `RedmineSensei::Retriever` | Indexes and searches issues, comments and wiki pages; visibility is applied before similarity. |
+| `RedmineSensei::ChatService` | Grounded answer with citations and a proposal through `Policy`; never writes. |
+| `RedmineSensei::Hooks` | The layout head hook, which asks `global_surface?` before emitting an asset. |
+| `RedmineSensei::SettingsPatch` | Prepended to `SettingsController`; records a `mode_changed` audit entry. |
 | `RedmineSensei::Policy` | Deterministic filter between the model and the database. |
 | `RedmineSensei::LlmClient` | OpenAI-compatible HTTP client, retries, error mapping. |
 | `RedmineSensei::JsonReader` | Extracts the JSON object from a model reply. |
@@ -25,6 +36,10 @@ happens when a step fails.
 | `RedmineSensei::LocaleReport` | Compares a locale file against `en.yml` for translators and CI. |
 | `SenseiMcpController` | JSON-RPC 2.0 surface over the same models and `Applier`; no second code path. |
 | `SenseiRule`, `SenseiProposal`, `SenseiRun`, `SenseiAuditEntry` | Persistence. |
+| `SenseiSkill`, `SenseiSkillProject` | Database skills and which project may use each one. |
+| `SenseiIndexEntry` | One embedded record (issue, comment, wiki page) with its JSON vector. |
+| `SenseiChat`, `SenseiChatMessage` | One conversation per user per project and its turns. |
+| `SenseiUsage` | Calls and tokens per user per day, for the per-user quota. |
 
 ## Request flow
 
@@ -154,6 +169,42 @@ erDiagram
     }
 ```
 
+## Assistant flow
+
+The Ask panel reuses the pieces above rather than adding a second pipeline:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User
+    participant C as SenseiChatController
+    participant S as ChatService
+    participant Re as Retriever
+    participant P as Provider
+    participant Po as Policy
+    participant DB as sensei_*
+
+    U->>C: POST question
+    C->>C: use_sensei_chat · ai_first?
+    C->>S: ask(question)
+    S->>DB: SenseiUsage (quota check, then record)
+    S->>Re: search(question, identity: user, project:)
+    Re->>Re: Issue.visible first, cosine second
+    Re-->>S: hits the user may read
+    S->>P: chat(system + records + history)
+    P-->>S: {"answer": "...", "proposal": {...}}
+    S->>Po: filter(proposal.changes)
+    Po-->>S: accepted only
+    S->>DB: SenseiChatMessage + optional pending SenseiProposal
+    S-->>C: answer, citations
+    C-->>U: cited answer
+```
+
+Two properties fall out of that shape and are asserted in
+`test/unit/safety_invariants_test.rb`: the answer can cite only records the user
+may read, and the only thing that can be written is a proposal a person still has
+to approve.
+
 ## Determinism boundary
 
 The model is treated as an untrusted proposal source. `Policy` is the boundary:
@@ -171,9 +222,13 @@ fields and errors separately, and the caller records all three.
 
 ## Data model
 
-Four tables. No foreign keys to core tables, on purpose: a plugin should not add
-constraints to tables it does not own, and Redmine's own cascades differ between
-supported databases.
+Eleven tables. No foreign keys to core tables, on purpose: a plugin should not
+add constraints to tables it does not own, and Redmine's own cascades differ
+between supported databases.
+
+The four original tables carry the pipeline; the rest were added with the
+AI-first work and are all auxiliary — losing any one of them costs convenience,
+never a review decision.
 
 ### `sensei_rules`
 
@@ -190,6 +245,11 @@ supported databases.
 | `cooldown_days` | integer | `issue_scheduled` only: skip an issue that already has a proposal from this rule |
 | `enabled` | boolean | Default true |
 | `auto_apply` | boolean | Default false |
+| `kind` | string | `field_edit`, `note`, `report` or `classification`; defaults to `field_edit` |
+| `skill_key` | string | Optional binding to a registered skill; indexed |
+| `version` | integer | Default 1 |
+| `tools_payload` | text | JSON array of read-only tool names the analysis may call |
+| `inputs_payload` | text | JSON object of inputs for an on-demand run |
 | `author_id` | integer | Creator, used as the actor for auto-apply |
 | `created_at`, `updated_at` | datetime | |
 
@@ -209,6 +269,8 @@ supported databases.
 | `rejection_reason` | string(32) | `wrong_value`, `bad_wording`, `hallucinated`, `not_needed`, `other`, or `NULL` |
 | `reviewed_by_id`, `applied_by_id`, `reverted_by_id` | integer | Actors |
 | `applied_on`, `reverted_on` | datetime | |
+| `output_kind` | string | Defaults to `field_edit`; a proposal may carry a note, a report or a classification |
+| `output_payload` | text | JSON for that output |
 
 ### `sensei_runs`
 
@@ -222,6 +284,47 @@ supported databases.
 `proposal_id`, `user_id`, `action`, `details_payload`, `created_at`.
 Append-only: there is no code path that updates or deletes a row except
 `Pruner`, and `Pruner` only removes rows belonging to proposals it removes.
+
+### `sensei_skills`
+
+`key` (unique), `label`, `description`, `kind`, `instruction`, `tools_payload`,
+`examples_payload`, `read_only`, `enabled`, timestamps. Code skills never touch
+this table; the registry merges both sources and keeps the code skill when a key
+collides.
+
+### `sensei_skill_projects`
+
+`project_id`, `skill_key`, unique on the pair. A row is the permission to use a
+skill in a project; no row means not enabled, and `SkillRunner` refuses a skill
+that has no row for the issue's project.
+
+### `sensei_index_entries`
+
+`kind` (`issue`, `comment`, `wiki`), `record_id`, `issue_id`, `project_id`,
+`title`, `snippet`, `model`, `source_updated_on`, `vector` (JSON text, so no
+database extension is needed), `dimensions`. Unique on
+(`kind`, `record_id`, `model`). `project_id` and `issue_id` exist so a query can
+be filtered *before* any vector is compared.
+
+### `sensei_chats` and `sensei_chat_messages`
+
+One conversation per (`project_id`, `user_id`), and its messages with `role`,
+`content`, `citations_payload` and an optional `proposal_id`. Kept apart from
+issue journals on purpose: model output must not enter the audit trail of an
+issue nobody approved.
+
+### `sensei_usages`
+
+`user_id`, `day`, `calls`, `prompt_tokens`, `completion_tokens`, unique on
+(`user_id`, `day`). Chat spend follows people, so the per-rule budget cannot
+answer "what does this cost per person"; this table can.
+
+### `sensei_embeddings`
+
+`issue_id`, `model`, `source_updated_on`, `vector`, `dimensions`, unique on
+(`issue_id`, `model`).
+Caches one embedding per issue so a re-analysis does not pay for the same text
+twice.
 
 ## Failure modes
 
@@ -357,6 +460,28 @@ every case carries the JSON a model once returned.
 That measures the deterministic half of the system, which is the half that
 breaks silently when the policy or the prompt scaffolding changes. Cases live in
 `test/fixtures/evaluation/cases.yml` and run in CI after the test suite.
+
+## AI-first invariants
+
+Each invariant below is asserted by one test in
+`test/unit/safety_invariants_test.rb`, so a change that relaxes it fails in CI
+rather than in production.
+
+| # | Invariant | Test |
+| --- | --- | --- |
+| 43 | A skill cannot widen the field whitelist of the rule it runs under | `test_a_skill_cannot_widen_the_rule_whitelist` |
+| 44 | No AI-first surface writes to an issue; a suggestion is a pending proposal | `test_a_chat_proposal_never_writes_to_the_issue` |
+| 45 | A tool cannot read past the identity the run belongs to | `test_a_tool_cannot_read_an_invisible_issue` |
+| 46 | An unknown tool cannot be registered or executed, and a writing tool is refused | `test_an_unknown_tool_cannot_be_called_or_registered`, `test_a_writing_tool_is_refused_at_execution` |
+| 47 | Default mode cannot reach an AI-first surface | `test_default_mode_hides_every_ai_first_capability`, `test_the_layout_hook_emits_nothing_on_an_unrelated_page_when_default` |
+| 48 | Sensei does not mount on another plugin's hook | `test_sensei_does_not_mount_anything_on_the_body_bottom_hook` |
+| 49 | Retrieval never crosses the project boundary | `test_retrieval_never_crosses_the_project_boundary` |
+| 50 | Record content is sent as data, never merged into the instructions | `test_record_content_is_never_part_of_the_instructions` |
+
+The gates are layered, not interchangeable. A request to the Ask panel is
+checked against `use_sensei_chat`, then against the mode, then against the
+project module; retrieval is filtered by `Issue.visible` before any vector is
+compared; and every proposal still passes `Policy` before it is stored.
 
 ## Deliberate non-goals
 

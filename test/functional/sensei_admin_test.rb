@@ -98,6 +98,77 @@ class SenseiAdminTest < ActionController::TestCase
   end
 end
 
+  def test_settings_page_offers_the_two_modes
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'select[name="settings[mode]"]'
+    assert_includes @response.body, I18n.t('sensei.mode.default')
+    assert_includes @response.body, I18n.t('sensei.mode.ai_first')
+  end
+
+  def test_saving_a_mode_change_records_an_audit_entry
+    Setting['plugin_redmine_sensei'] = { 'mode' => 'default', 'mode_seen' => 'default' }
+    before = SenseiAuditEntry.where(:action => 'mode_changed').count
+
+    post :plugin, :params => { :id => 'redmine_sensei',
+                               :settings => { :enabled => '1', :mode => 'ai_first' } }
+
+    assert_equal before + 1, SenseiAuditEntry.where(:action => 'mode_changed').count
+    entry = SenseiAuditEntry.where(:action => 'mode_changed').newest_first.first
+    assert_equal 'ai_first', entry.details['to']
+    assert_equal 'default', entry.details['from']
+    assert_equal 'ai_first', Setting['plugin_redmine_sensei']['mode_seen']
+  end
+
+  def test_saving_the_same_mode_records_nothing
+    post :plugin, :params => { :id => 'redmine_sensei',
+                               :settings => { :enabled => '1', :mode => 'ai_first' } }
+    before = SenseiAuditEntry.where(:action => 'mode_changed').count
+
+    post :plugin, :params => { :id => 'redmine_sensei',
+                               :settings => { :enabled => '1', :mode => 'ai_first' } }
+
+    assert_equal before, SenseiAuditEntry.where(:action => 'mode_changed').count
+  end
+
+  def test_opening_the_rules_page_records_a_mode_change
+    Setting['plugin_redmine_sensei'] = { 'mode' => 'default', 'mode_seen' => 'default' }
+    Setting['plugin_redmine_sensei'] = Setting['plugin_redmine_sensei'].merge('mode' => 'ai_first')
+    before = SenseiAuditEntry.where(:action => 'mode_changed').count
+
+    rules = SenseiRulesController.new
+    @controller = rules
+    get :index
+
+    assert_equal before + 1, SenseiAuditEntry.where(:action => 'mode_changed').count
+    entry = SenseiAuditEntry.where(:action => 'mode_changed').newest_first.first
+    assert_equal 'ai_first', entry.details['to']
+    assert_equal 'default', entry.details['from']
+  end
+
+  def test_the_first_observation_does_not_invent_a_change
+    Setting['plugin_redmine_sensei'] = { 'mode' => 'default', 'mode_seen' => '' }
+    before = SenseiAuditEntry.where(:action => 'mode_changed').count
+
+    @controller = SenseiRulesController.new
+    get :index
+
+    assert_equal before, SenseiAuditEntry.where(:action => 'mode_changed').count
+    assert_equal 'default', Setting['plugin_redmine_sensei']['mode_seen']
+  end
+
+  def test_an_unchanged_mode_records_nothing
+    Setting['plugin_redmine_sensei'] = { 'mode' => 'ai_first', 'mode_seen' => 'ai_first' }
+    before = SenseiAuditEntry.where(:action => 'mode_changed').count
+
+    @controller = SenseiRulesController.new
+    get :index
+
+    assert_equal before, SenseiAuditEntry.where(:action => 'mode_changed').count
+  end
+
+
 class SenseiRulesControllerTest < ActionController::TestCase
   def setup
     @request.session[:user_id] = 1
@@ -212,4 +283,6 @@ class SenseiRulesControllerTest < ActionController::TestCase
     get :index
     assert_response :redirect
   end
+
+
 end

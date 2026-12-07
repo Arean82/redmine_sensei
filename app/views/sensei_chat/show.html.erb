@@ -1,0 +1,51 @@
+<h2><%= l(:label_sensei_chat) %></h2>
+
+<% if User.current.allowed_to?(:view_sensei_proposals, @project) %>
+  <div class="contextual">
+    <%= link_to l(:label_sensei_search), project_sensei_search_path(@project) %>
+    <%= link_to l(:label_sensei_proposals), project_sensei_proposals_path(@project) %>
+  </div>
+<% end %>
+
+<p class="sensei-chat-intro"><%= l(:label_sensei_chat_intro) %></p>
+
+<div id="sensei-chat-log" class="sensei-chat-log">
+  <% if @messages.empty? %>
+    <p class="nodata"><%= l(:label_sensei_chat_empty) %></p>
+  <% end %>
+  <% @messages.each do |message| %>
+    <div class="sensei-chat-message sensei-chat-message--<%= message.role %>">
+      <div class="sensei-chat-role"><%= l("sensei.chat.role.#{message.role}", default: message.role) %></div>
+      <div class="sensei-chat-body"><%= simple_format(h(message.content)) %></div>
+      <% if message.citations.any? %>
+        <ul class="sensei-chat-citations">
+          <% message.citations.each do |citation| %>
+            <li>
+              <%= l("sensei.search_kind.#{citation['kind']}", default: citation['kind']) %>
+              <% if citation['issue_id'] && (issue = Issue.find_by(:id => citation['issue_id'])) %>
+                <%= link_to_issue(issue) %>
+              <% else %>
+                <%= h(citation['title']) %>
+              <% end %>
+              <span class="sensei-chat-score"><%= citation['score'] %></span>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+      <% if message.proposal_id && User.current.allowed_to?(:view_sensei_proposals, @project) %>
+        <p class="sensei-chat-proposal">
+          <%= link_to l(:label_sensei_chat_proposal_created),
+                      sensei_proposal_path(message.proposal_id) %>
+        </p>
+      <% end %>
+    </div>
+  <% end %>
+</div>
+
+<%= form_tag project_sensei_chat_path(@project), :method => :post, :id => 'sensei-chat-form' do %>
+  <p>
+    <%= text_area_tag 'question', '', :rows => 3, :cols => 80, :id => 'sensei-chat-question',
+                      :placeholder => l(:label_sensei_chat_placeholder) %>
+  </p>
+  <p><%= submit_tag l(:label_sensei_chat_send) %></p>
+<% end %>

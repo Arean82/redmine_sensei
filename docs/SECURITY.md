@@ -35,6 +35,19 @@ alone is not a defence, which is why the output is validated rather than trusted
    decision, append-only.
 6. **No self-triggering** (`RedmineSensei.without_dispatch`). A write made by
    Sensei cannot start another analysis.
+7. **Mode gate** (`RedmineSensei.ai_first?`). In `default` mode the Ask panel and
+   the retrieval search answer `403` whatever the caller's permissions are, and
+   the project menu entry is hidden. The gate sits in front of the permission
+   check, never instead of it.
+8. **Read-only tools** (`Tools.execute`). A tool that declares `read_only: false`
+   is refused before it runs, an unknown tool name raises, each call is killed
+   after `tool_timeout`, and every built-in tool reads through `Issue.visible`.
+9. **Per-project skill enablement** (`SenseiSkillProject`). A skill has to be
+   enabled for the issue's project; `SkillRunner` refuses one that is not, before
+   any provider call.
+10. **Conversation containment** (`ChatService`). A question cannot write: the only
+    thing it may produce is a pending proposal, built through `Policy` like an
+    analysis result, with `model: "chat"` recorded.
 
 ## Credentials
 
@@ -54,11 +67,15 @@ responses.
 | `view_sensei_proposals` | Project | See proposals on the issue page and list |
 | `review_sensei_proposals` | Project | Approve, reject, revert |
 | `run_sensei_analysis` | Project | Trigger analysis manually |
+| `use_sensei_chat` | Project | Ask panel and skill test invocation |
 | Rule management | Global | Administrators only |
 
 The cross-project proposal list is administrator-only because the permission
 model has no global equivalent. A proposal for a project you are not a member of
 is not visible to you.
+
+`use_sensei_chat` is deliberately separate from the review permissions: a project
+can allow governed automation without letting anyone talk to the assistant.
 
 ## Outbound data
 
@@ -88,8 +105,27 @@ is never included. As a consequence: if a project has private issues whose
 subjects must not leave the server, set the rule's author to somebody who should
 legitimately see them — or do not enable the module there.
 
+### The assistant and retrieval
+
+Both AI-first surfaces send more than an analysis does, and only in `ai_first`
+mode:
+
+| Surface | What leaves the server |
+| --- | --- |
+| Ask panel | The question, the titles and snippets of up to 6 indexed records the **asking user** may read, and the last 10 messages of that conversation |
+| Retrieval index (`rake redmine_sensei:index`) | The title and snippet of every indexed issue, comment and wiki page in the project — as an embedding request, one per record |
+| Retrieval search | The query text, once, to embed it |
+
+Visibility for the assistant is evaluated for the user who asked, not for a rule's
+author, because a chat request has a real `User.current`. The index is filtered the
+same way at query time: `Issue.visible` runs **before** any vector is compared, so
+a private issue can never appear — not even as a score. Wiki pages are the one
+exception: a wiki entry is returned when its project is readable, because Redmine
+exposes wiki permissions per page and the index does not model them.
+
 If none of this is acceptable for a project, do not enable the Sensei module
-there, or point the endpoint at a self-hosted model.
+there, keep the plugin in `default` mode, or point the endpoint at a self-hosted
+model.
 
 ## MCP surface
 
@@ -110,6 +146,11 @@ both paths go through the same services.
 - `response_format` is a hint: if a provider rejects it (Anthropic's
   compatibility layer answers 400), the request is retried once without it.
 - `redmine_sensei:prune` bounds the diagnostic tables.
+- The tool loop is capped by `max_tool_calls` (4, at most 20) and every tool call
+  by `tool_timeout` (5 s, at most 60); 0 turns the loop off.
+- Questions are capped per person per day by `user_daily_call_limit`, counted in
+  `sensei_usages`. Indexing never runs in the background: it is a command, so an
+  administrator decides when the spend happens.
 
 There are daily call and token budgets (`RedmineSensei::Budget`), plugin-wide and
 per rule, counted from `sensei_runs`. They are allowances per plugin or per rule,

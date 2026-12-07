@@ -5,6 +5,12 @@ class SenseiRule < ActiveRecord::Base
   # swept by ScheduledSweepJob on issues that have not moved.
   EVENTS = %w[issue_created issue_updated issue_scheduled].freeze
 
+  # What a rule produces. field_edit is the original behaviour and stays the
+  # default; the others are only reachable once their pipeline exists, and the
+  # validation below is what stops a half-built kind from being stored.
+  KINDS = %w[field_edit note report classification].freeze
+  DEFAULT_KIND = 'field_edit'
+
   belongs_to :project, :optional => true
   belongs_to :author, :class_name => 'User', :optional => true
   has_many :proposals, :class_name => 'SenseiProposal', :foreign_key => :rule_id,
@@ -17,6 +23,8 @@ class SenseiRule < ActiveRecord::Base
   validates :stale_days, :cooldown_days,
             :numericality => { :only_integer => true, :greater_than => 0 }
   validates :trigger_event, :presence => true, :inclusion => { :in => EVENTS }
+  validates :kind, :presence => true, :inclusion => { :in => KINDS }
+  validates :version, :numericality => { :only_integer => true, :greater_than => 0 }
   validates :instruction, :presence => true
   validate :must_allow_at_least_one_field
 
@@ -34,6 +42,35 @@ class SenseiRule < ActiveRecord::Base
 
   def allowed_fields
     parse_list(self[:allowed_fields])
+  end
+
+  # Tools this rule's skill may call, as plain names. Empty means the rule runs
+  # with the built-in prompt and no tool loop, which is what every rule does now.
+  def tools
+    parse_list(self[:tools_payload])
+  end
+
+  def tools=(value)
+    self[:tools_payload] = value.to_a.to_json
+  end
+
+  # Declared parameters for an on-demand run. Not read by the pipeline yet; the
+  # column exists so a skill can be defined before the invoker ships.
+  def inputs
+    return {} if inputs_payload.blank?
+
+    parsed = JSON.parse(inputs_payload)
+    parsed.is_a?(Hash) ? parsed : {}
+  rescue JSON::ParserError
+    {}
+  end
+
+  def inputs=(value)
+    self[:inputs_payload] = (value || {}).to_json
+  end
+
+  def skill?
+    skill_key.present?
   end
 
   def last_run

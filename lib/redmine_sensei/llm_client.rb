@@ -18,7 +18,7 @@ module RedmineSensei
     class TransportError < Error; end
 
     Response = Struct.new(:content, :model, :prompt_tokens, :completion_tokens,
-                          :latency_ms, keyword_init: true)
+                          :latency_ms, :tool_calls, keyword_init: true)
 
     RETRYABLE_STATUS = [429, 500, 502, 503, 504].freeze
     # Some OpenAI-compatible layers reject response_format outright (Anthropic's
@@ -56,7 +56,7 @@ module RedmineSensei
     # fallback_model: tried once when the first model refuses, throttles or the
     #                 transport fails. A configuration error is never retried:
     #                 a wrong endpoint or key is not fixed by a second model.
-    def chat(messages, model: nil, fallback_model: nil, schema: nil)
+    def chat(messages, model: nil, fallback_model: nil, schema: nil, tools: nil)
       ensure_configured!
 
       candidates = [model.presence || self.model]
@@ -65,7 +65,7 @@ module RedmineSensei
       last_error = nil
       candidates.uniq.each do |candidate|
         begin
-          return perform(messages, candidate, schema)
+          return perform(messages, candidate, schema, tools)
         rescue ResponseError, TransportError => e
           last_error = e
           Rails.logger.warn("redmine_sensei: model #{candidate} failed: #{e.message}")
@@ -73,6 +73,62 @@ module RedmineSensei
       end
 
       raise last_error
+    end
+
+    # Streams a chat completion, yielding each content delta. Returns the whole
+    # text when the provider emits no streaming markers, so a non-streaming
+    # provider still produces an answer instead of an empty one.
+    def chat_stream(messages, model: nil, tools: nil, &block)
+      ensure_configured!
+      uri = URI.parse(endpoint)
+      ensure_supported_scheme!(uri)
+
+      request = Net::HTTP::Post.new(uri.request_uri)
+      request['Content-Type'] = 'application/json'
+      request['Accept'] = 'text/event-stream'
+      request['Authorization'] = "Bearer #{api_key}"
+      request.body = { :model => model.presence || self.model, :messages => messages,
+                       :temperature => temperature, :stream => true }.to_json
+
+      collected = +''
+      http_for(uri).request(request) do |response|
+        unless response.is_a?(Net::HTTPSuccess)
+          raise ResponseError, "provider returned HTTP #{response.code}: #{preview(response.body)}"
+        end
+
+        response.read_body do |chunk|
+          self.class.stream_deltas(chunk).each do |delta|
+            collected << delta
+            block.call(delta) if block
+          end
+        end
+      end
+
+      Response.new(:content => collected, :model => model.presence || self.model,
+                   :prompt_tokens => nil, :completion_tokens => nil, :latency_ms => nil)
+    end
+
+    # Pulls the content deltas out of an SSE chunk. A class method so the parsing
+    # can be tested without a socket.
+    def self.stream_deltas(chunk)
+      deltas = []
+      chunk.to_s.split("\n").each do |line|
+        text = line.strip
+        next if text.empty?
+        next if text.start_with?(':', 'event:')
+
+        payload = text.start_with?('data:') ? text[5..].to_s.strip : text
+        next if payload.empty? || payload == '[DONE]'
+
+        begin
+          parsed = JSON.parse(payload)
+        rescue JSON::ParserError
+          next
+        end
+        delta = parsed.dig('choices', 0, 'delta', 'content')
+        deltas << delta if delta.is_a?(String) && !delta.empty?
+      end
+      deltas
     end
 
     # Embeddings endpoint. Returns an array of floats, or nil when the provider
@@ -115,14 +171,14 @@ module RedmineSensei
 
     private
 
-    def perform(messages, model_name, schema)
+    def perform(messages, model_name, schema, tools = nil)
       uri = URI.parse(endpoint)
       ensure_supported_scheme!(uri)
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       response = nil
       modes(schema).each do |mode|
-        response = send_with_retries(uri, messages, model_name, mode, schema)
+        response = send_with_retries(uri, messages, model_name, mode, schema, tools)
         # :none is the last resort: whatever it returns is the answer, including
         # an error, which interpret turns into the provider's message.
         break if mode == :none || !json_mode_rejected?(response)
@@ -156,11 +212,11 @@ module RedmineSensei
       schema ? [:json_schema, :json_object, :none] : [:json_object, :none]
     end
 
-    def send_with_retries(uri, messages, model_name, mode, schema)
+    def send_with_retries(uri, messages, model_name, mode, schema, tools = nil)
       attempts = 0
       loop do
         attempts += 1
-        response = request_once(uri, messages, model_name, mode, schema)
+        response = request_once(uri, messages, model_name, mode, schema, tools)
         return response unless retryable?(response) && attempts < MAX_ATTEMPTS
 
         @sleeper.call(RETRY_DELAY)
@@ -168,11 +224,11 @@ module RedmineSensei
       end
     end
 
-    def request_once(uri, messages, model_name, mode, schema)
+    def request_once(uri, messages, model_name, mode, schema, tools = nil)
       request = Net::HTTP::Post.new(URI.parse(completions_url).request_uri)
       request['Content-Type'] = 'application/json'
       request['Authorization'] = "Bearer #{api_key}"
-      request.body = body(messages, mode, model_name, schema)
+      request.body = body(messages, mode, model_name, schema, tools)
       http_for(uri).request(request)
     end
 
@@ -186,7 +242,7 @@ module RedmineSensei
       http
     end
 
-    def body(messages, mode, model_name, schema)
+    def body(messages, mode, model_name, schema, tools = nil)
       payload = {
         :model => model_name,
         :messages => messages,
@@ -194,6 +250,7 @@ module RedmineSensei
       }
       response_format = format_for(mode, schema)
       payload[:response_format] = response_format if response_format
+      payload[:tools] = tools if tools.present?
       payload.to_json
     end
 
@@ -213,8 +270,13 @@ module RedmineSensei
       end
 
       body = JSON.parse(response.body.to_s)
-      content = body.dig('choices', 0, 'message', 'content')
-      raise ResponseError, 'provider returned no message content' if content.nil?
+      message = body.dig('choices', 0, 'message') || {}
+      content = message['content']
+      tool_calls = message['tool_calls']
+      # A message that asks for a tool has no content yet; that is not an error.
+      if content.nil? && Array(tool_calls).empty?
+        raise ResponseError, 'provider returned no message content'
+      end
 
       usage = body['usage'] || {}
       Response.new(
@@ -222,7 +284,8 @@ module RedmineSensei
         :model => body['model'] || model_name,
         :prompt_tokens => usage['prompt_tokens'],
         :completion_tokens => usage['completion_tokens'],
-        :latency_ms => latency
+        :latency_ms => latency,
+        :tool_calls => tool_calls
       )
     rescue JSON::ParserError
       raise ResponseError, 'provider returned a response that is not JSON'

@@ -1,0 +1,113 @@
+<h2><%= l(:label_sensei_skills) %></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_rules), sensei_rules_path, :class => 'icon icon-list' %>
+  <%= link_to l(:label_sensei_skill_new), new_sensei_skill_path, :class => 'icon icon-add' %>
+</div>
+
+<p class="nodata"><%= l(:label_sensei_skills_intro) %></p>
+
+<h3><%= l(:label_sensei_skills_from_plugins) %></h3>
+<% if @code_skills.empty? %>
+  <p class="nodata"><%= l(:label_sensei_no_code_skills) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_skill_key) %></th>
+        <th><%= l(:label_sensei_skill_label) %></th>
+        <th><%= l(:label_sensei_skill_kind) %></th>
+        <th><%= l(:label_sensei_skill_tools) %></th>
+        <th><%= l(:label_sensei_rules_using) %></th>
+        <th><%= l(:label_sensei_skill_projects) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @code_skills.each do |skill| %>
+        <tr id="sensei-code-skill-<%= skill.key %>">
+          <td><code><%= h(skill.key) %></code></td>
+          <td><%= h(skill.label) %></td>
+          <td><%= l("sensei.kind.#{skill.kind}", default: skill.kind) %></td>
+          <td><%= skill.tools.any? ? h(skill.tools.join(', ')) : '-' %></td>
+          <td><%= @usage[skill.key].to_i %></td>
+          <td><%= link_to @per_project[skill.key].to_a.length, projects_sensei_skills_path(skill.key) %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>
+
+<% if @rules.any? %>
+  <h3><%= l(:label_sensei_skill_invoke) %></h3>
+  <p class="nodata"><%= l(:label_sensei_skill_invoke_info) %></p>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_skill) %></th>
+        <th><%= l(:label_sensei_rule) %></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% (@code_skills + @database_skills.map { |record| RedmineSensei::SkillRegistry.from_record(record) }).each do |skill| %>
+        <% @rules.each do |rule| %>
+          <tr>
+            <td><code><%= h(skill.key) %></code></td>
+            <td><%= h(rule.name) %></td>
+            <td class="buttons">
+              <%= form_tag invoke_sensei_skills_path(skill.key), :method => :post, :style => 'display:inline' do %>
+                <%= hidden_field_tag 'rule_id', rule.id %>
+                <%= hidden_field_tag 'issue_id', Issue.visible(User.current).order(:id).first&.id %>
+                <%= submit_tag l(:button_sensei_invoke), :class => 'button-small' %>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>
+
+<h3><%= l(:label_sensei_skills_from_database) %></h3>
+<% if @database_skills.empty? %>
+  <p class="nodata"><%= l(:label_sensei_no_database_skills) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_skill_key) %></th>
+        <th><%= l(:label_sensei_skill_label) %></th>
+        <th><%= l(:label_sensei_skill_kind) %></th>
+        <th><%= l(:label_sensei_skill_tools) %></th>
+        <th><%= l(:label_sensei_rules_using) %></th>
+        <th><%= l(:label_sensei_enabled_state) %></th>
+        <th><%= l(:label_sensei_skill_projects) %></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @database_skills.each do |skill| %>
+        <tr id="sensei-database-skill-<%= skill.id %>">
+          <td><code><%= h(skill.key) %></code></td>
+          <td><%= link_to h(skill.label), edit_sensei_skill_path(skill) %></td>
+          <td><%= l("sensei.kind.#{skill.kind}", default: skill.kind) %></td>
+          <td><%= skill.tools.any? ? h(skill.tools.join(', ')) : '-' %></td>
+          <td><%= @usage[skill.key].to_i %></td>
+          <td><%= skill.enabled? ? l(:general_text_yes) : l(:general_text_no) %></td>
+          <td><%= link_to @per_project[skill.key].to_a.length, projects_sensei_skills_path(skill.key) %></td>
+          <td class="buttons">
+            <%= link_to l(:button_edit), edit_sensei_skill_path(skill), :class => 'icon icon-edit' %>
+            <%= link_to l(:button_delete), sensei_skill_path(skill), :method => :delete,
+                        :data => { :confirm => l(:text_are_you_sure) }, :class => 'icon icon-del' %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>
+
+<% if @known_tools.empty? %>
+  <p class="nodata"><%= l(:label_sensei_no_tools_registered) %></p>
+<% else %>
+  <p><em class="info"><%= l(:label_sensei_tools_available, :tools => @known_tools.join(', ')) %></em></p>
+<% end %>

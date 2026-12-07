@@ -1,6 +1,6 @@
 # Redmine Sensei — User Manual
 
-Version 1.5.0 · Redmine 6.0+ · MIT
+Version 1.6.0 · Redmine 6.0+ · MIT
 
 This manual is for the people who use Sensei day to day: the administrator who
 sets it up, the reviewer who decides what to apply, and the project manager who
@@ -31,6 +31,9 @@ means. It does not explain the internals — for those, read
 17. [Command line](#17-command-line)
 18. [Troubleshooting](#18-troubleshooting)
 19. [Glossary](#19-glossary)
+20. [The Ask panel](#20-the-ask-panel)
+21. [Skills](#21-skills)
+22. [Retrieval search](#22-retrieval-search)
 
 ---
 
@@ -82,6 +85,7 @@ Every step lands in a table:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Enabled | off | Master switch. With it off, no analysis starts and no issue is proposed. |
+| Mode | Default | `Default` = automation only; `AI-first` also opens the Ask panel and the retrieval search. See §4.2. |
 | Endpoint | empty | Base URL of an OpenAI-compatible API, for example `https://api.example.com/v1`. |
 | API key | empty | Sent as `Authorization: Bearer`. Leave empty to use the `REDMINE_SENSEI_API_KEY` environment variable instead, which keeps the key out of the database. |
 | Model | empty | Model name. Press **Detect models** to list what the provider reports. |
@@ -105,6 +109,9 @@ Every step lands in a table:
 | Daily token limit | 0 (unlimited) | Plugin-wide tokens per day. |
 | MCP enabled | off | Turns on the JSON-RPC endpoint at `/sensei_mcp`. See §16. |
 | Retention days | 90 | Diagnostics older than this are deleted by the prune task. |
+| Max tool calls | 4 | How many tool round trips one analysis may make. 0 turns the tool loop off even when a rule names tools. |
+| Tool timeout | 5 | Seconds a single tool may run before it is killed and the run records the timeout. |
+| Per-user daily questions | 0 (unlimited) | Ask-panel questions per person per day, counted in the usage table on the runs screen. |
 
 Two status lines tell you the truth about the configuration:
 
@@ -113,14 +120,38 @@ Two status lines tell you the truth about the configuration:
 - The **Models cached** line shows how many models were detected and when. The
   list is cached for one hour.
 
-### 4.2 Enabling the module per project
+### 4.2 Choosing a mode: Default or AI-first
+
+Two controls, not one. **Enabled** is the on/off switch; **Mode** decides how far
+the plugin reaches once it is on.
+
+| | Default | AI-first |
+| --- | --- | --- |
+| Rules, proposals, review, revert | yes | yes |
+| REST API and MCP | yes | yes |
+| Skills screen and tool loop | yes | yes |
+| The Ask panel in the project menu | no | yes |
+| Retrieval search (`/projects/:id/sensei_search`) | no | yes |
+
+Closing a surface in Default is an extra gate, never a way around a permission:
+a person still needs the permission for the page they are opening. An unknown or
+missing mode reads as Default, so an installation upgraded from a version without
+modes never lands in an undefined state, and every change of mode is written to
+the audit trail as `mode_changed` with the previous value, the new one and who
+made the change.
+
+Choose **Default** when you want governed automation only. Choose **AI-first**
+when people should also be able to ask questions and search the project's
+records. See §20, §21 and §22.
+
+### 4.3 Enabling the module per project
 
 **Project → Settings → Modules → Sensei.** Until the module is enabled, the
 project menu entry, the issue page block and every rule scoped to that project
 stay inactive. A rule with no project applies to every project that enabled the
 module.
 
-### 4.3 Model routing and the second pass
+### 4.4 Model routing and the second pass
 
 Two optional settings change how the model is asked, not what it may write.
 
@@ -140,7 +171,7 @@ your queue. It fails open: if the second call errors or answers something
 unparseable, the original proposal is kept, because the policy has already
 validated it. It costs one extra request per proposal, so it is off by default.
 
-### 4.4 Learning from past decisions
+### 4.5 Learning from past decisions
 
 Every rejection you record carries a reason code, and every approval is the team
 saying "yes, this is right". Sensei puts those decisions back into the prompt:
@@ -161,7 +192,7 @@ off entirely if you would rather the model saw nothing but the current issue.
 Only the rule's own history is used, never another rule's, and only the field
 values — never the issue text of the proposals it came from.
 
-### 4.5 Semantic context and possible duplicates
+### 4.6 Semantic context and possible duplicates
 
 Turn on **Semantic context** and set an **Embedding model** and Sensei will, for
 each analysis, ask the provider to embed the issue and compare it with up to 500
@@ -182,7 +213,7 @@ semantic context.
 A threshold of 0.80 is a reasonable start; raise it towards 0.90 if you see
 unrelated issues being suggested.
 
-### 4.6 Your first rule, end to end
+### 4.7 Your first rule, end to end
 
 1. **Administration → Plugins → Redmine Sensei → Configure**: set endpoint, key,
    model; tick **Enabled**; save.
@@ -440,6 +471,7 @@ Granted per role, per project, at **Administration → Roles and permissions**.
 | View Sensei proposals | Read proposals, changes and audit trail | Project module |
 | Review Sensei proposals | Approve, reject, revert | Project module |
 | Run Sensei analysis | Analyze now on an issue | Project module |
+| Use Sensei chat | The Ask panel and skill test invocation | Project module |
 | Plugin administration | Settings, rules, budgets, prune, MCP switch | Redmine admin only |
 
 Two rules worth knowing:
@@ -463,6 +495,8 @@ Two rules worth knowing:
 | `/sensei_proposals/bulk.json` | POST | Review permission |
 | `/sensei_models.json` | GET | Administrator |
 | `/projects/:id/sensei/analyze/:issue_id.json` | POST | Run analysis |
+| `/projects/:id/sensei_search.json` | GET | View permission, AI-first only |
+| `/projects/:id/sensei_chat.json` | GET, POST | Use chat permission, AI-first only |
 
 JSON requests authenticate with a Redmine API key and require **REST API** to be
 enabled in Redmine's settings. The payload includes `rejection_reason`, `null`
@@ -487,6 +521,8 @@ it.
 | `rake redmine_sensei:prune` | Delete diagnostics and never-applied proposals older than the retention setting. |
 | `rake redmine_sensei:locales LOCALE=de VERBOSE=1` | Report which translation keys a locale still misses. |
 | `rake redmine_sensei:evaluate` | Replay recorded model answers through the real pipeline and report per-case pass/fail. Runs in CI. |
+| `rake redmine_sensei:index PROJECT=identifier` | Build the retrieval index for one project, or every active project. Costs one embedding call per record. |
+| `rake redmine_sensei:search Q="text" PROJECT=identifier` | Query the index from the console, with the same visibility filter as the screen. |
 
 Prune is destructive for diagnostics only: it deletes runs and proposals that
 were never applied. Applied proposals and their audit entries are kept, because
@@ -522,3 +558,85 @@ usually answers faster than the log.
 | Audit entry | An immutable record of an action on a proposal, with actor and detail |
 | Auto apply | Applying without review, limited to description, priority and assignee |
 | Dry run | Analysis without any write, for evaluation |
+| Mode | Default (automation only) or AI-first (also the Ask panel and retrieval search) |
+| Skill | A named capability: an instruction, the read-only tools it may use, and examples |
+| Tool | One read-only function the model may ask for during an analysis, e.g. `search_issues` |
+| Index entry | One embedded record (issue, comment or wiki page) used by search and the Ask panel |
+
+## 20. The Ask panel
+
+**Project menu → Ask about this project.** Available in AI-first mode to anyone
+holding **Use Sensei chat** on that project. One conversation per person per
+project; reopening the page shows the earlier questions and answers.
+
+What the panel does:
+
+- turns your question into a retrieval query, keeps the records **you** may read,
+  and pastes their titles and snippets into the prompt;
+- answers with citations, each one a record that exists and that you can open;
+- stores the question and the answer in the conversation.
+
+What it never does:
+
+- it does not write to an issue. If the model suggests a change, the change
+  becomes a normal **pending proposal** — same whitelist, same policy, same
+  reviewer — and the answer links to it;
+- it does not answer from records you cannot read, and a citation you are not
+  allowed to see is never listed;
+- it does not invent an issue to attach a proposal to: a proposal is only created
+  when an enabled rule of the project exists and at least one field survives the
+  policy.
+
+If answers stop, check in this order: the plugin is enabled and in AI-first mode;
+the provider is configured; the **Per-user daily questions** limit has not been
+reached.
+
+## 21. Skills
+
+**Administration → Sensei skills.** A skill names a capability: an instruction,
+the read-only tools it may use, and a few examples. Two sources appear on the
+same page:
+
+- **From plugins** — registered by code, listed read-only. Editing them here
+  would be a lie that a reload would erase.
+- **From the database** — created and edited by an administrator. A database
+  skill cannot use the key of a code skill.
+
+From the list you can:
+
+| Action | What it does |
+| --- | --- |
+| **Projects** (the number in that column) | Choose which projects may use this skill. No tick means the skill is unusable there, including test invoke. |
+| **Run** (test invoke) | Run the skill once against an issue and a rule. It shows what the model proposed, what the policy accepted, dropped and refused — and stores nothing. |
+| **Edit**, **Delete** | Database skills only |
+
+A new skill starts enabled in **no** project. Tick the projects that should have
+it; the selection is saved as a whole, so unticking removes it.
+
+**Tools.** Every tool is read-only and reads through the same visibility as the
+person running the analysis: `search_issues`, `read_issue`, `list_versions`,
+`assignable_users`, `read_wiki_page`, `find_related`. A rule names the tools its
+analysis may use; `Max tool calls` and `Tool timeout` cap the loop.
+
+Full reference, including how to register a skill from another plugin:
+[SKILLS.md](SKILLS.md).
+
+## 22. Retrieval search
+
+**Project menu → Ask about this project → Search**, or
+`/projects/:project_id/sensei_search`. AI-first mode only; needs **View Sensei
+proposals**.
+
+The index is built explicitly — nothing embeds your issues in the background:
+
+```sh
+RAILS_ENV=production bin/rails redmine_sensei:index PROJECT=my-project
+```
+
+Until it runs, search returns nothing rather than an error. Results are issues,
+comments and wiki pages, ordered by cosine similarity, and every result is
+filtered by what you may see **before** the comparison happens, so a private
+issue cannot surface — not even as a score.
+
+Re-run `redmine_sensei:index` after a bulk import. It costs one embedding call
+per record, which is why it is a command and not a callback.
