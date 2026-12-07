@@ -150,8 +150,9 @@ when the provider fails or does not implement `/models`.
 ## Proposal payload additions
 
 `GET /sensei_proposals/:id.json` includes the `changes` map. The HTML page also
-shows the value recorded before the proposal was made; the API does not expose
-that baseline in 1.3.0.
+shows the value recorded before the proposal was made; the JSON payload does not
+expose that baseline, and does not include `rejection_reason` — the reason is
+recorded on the proposal and in the audit entry shown under `audit`.
 
 ## MCP endpoint
 

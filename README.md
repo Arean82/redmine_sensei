@@ -104,7 +104,9 @@ issue saved ──► rule matches ──► model proposes JSON
 
 Every step is recorded in `sensei_runs` (the model call, with per-field
 outcomes) and `sensei_audit_entries` (what was proposed, applied, rejected,
-reverted or refused). Full component, data-model and failure-mode reference:
+reverted or refused). An `issue_scheduled` rule enters the same pipeline from
+`ScheduledSweepJob`, which selects stale issues inside the rule's scope instead
+of waiting for a save. Full component, data-model and failure-mode reference:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Feature matrix

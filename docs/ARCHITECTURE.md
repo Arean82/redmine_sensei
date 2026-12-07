@@ -10,6 +10,7 @@ happens when a step fails.
 | --- | --- |
 | `RedmineSensei::Dispatcher` | Decides whether a saved issue is worth a model call. |
 | `RedmineSensei::AnalyzeIssueJob` | Runs every matching rule for one issue event. |
+| `RedmineSensei::ScheduledSweepJob` | Queues analysis for stale issues under `issue_scheduled` rules. |
 | `RedmineSensei::Analyzer` | Builds the prompt, calls the provider, validates the answer, stores a proposal. |
 | `RedmineSensei::Policy` | Deterministic filter between the model and the database. |
 | `RedmineSensei::LlmClient` | OpenAI-compatible HTTP client, retries, error mapping. |
@@ -18,6 +19,8 @@ happens when a step fails.
 | `RedmineSensei::Pruner` | Deletes expired diagnostics. |
 | `RedmineSensei::Budget` | Daily call and token allowances, counted from runs. |
 | `RedmineSensei::ModelCatalog` | Reads the provider's `/models` list for the settings page. |
+| `RedmineSensei::LocaleReport` | Compares a locale file against `en.yml` for translators and CI. |
+| `SenseiMcpController` | JSON-RPC 2.0 surface over the same models and `Applier`; no second code path. |
 | `SenseiRule`, `SenseiProposal`, `SenseiRun`, `SenseiAuditEntry` | Persistence. |
 
 ## Request flow
@@ -98,9 +101,13 @@ supported databases.
 | --- | --- | --- |
 | `name` | string | Required |
 | `project_id` | integer | `NULL` means every project |
-| `trigger_event` | string | `issue_created` or `issue_updated` |
+| `trigger_event` | string | `issue_created`, `issue_updated` or `issue_scheduled` |
 | `instruction` | text | Operator's task for the model |
 | `allowed_fields` | text | JSON array of field names |
+| `daily_call_limit` | integer | Per-rule call budget for today; 0 defers to the plugin setting |
+| `daily_token_limit` | integer | Per-rule token budget for today; 0 defers to the plugin setting |
+| `stale_days` | integer | `issue_scheduled` only: how long since `updated_on` a candidate must be |
+| `cooldown_days` | integer | `issue_scheduled` only: skip an issue that already has a proposal from this rule |
 | `enabled` | boolean | Default true |
 | `auto_apply` | boolean | Default false |
 | `author_id` | integer | Creator, used as the actor for auto-apply |
@@ -117,6 +124,7 @@ supported databases.
 | `applied_payload` | text | JSON of values after the change |
 | `rationale` | text | Model's explanation |
 | `model`, `prompt_tokens`, `completion_tokens` | | Copied from the run |
+| `rejection_reason` | string(32) | `wrong_value`, `bad_wording`, `hallucinated`, `not_needed`, `other`, or `NULL` |
 | `reviewed_by_id`, `applied_by_id`, `reverted_by_id` | integer | Actors |
 | `applied_on`, `reverted_on` | datetime | |
 
@@ -124,6 +132,7 @@ supported databases.
 
 `status` (`running`, `succeeded`, `failed`, `skipped`), `model`,
 `prompt_tokens`, `completion_tokens`, `latency_ms`, `error_message`,
+`details_payload` (JSON: `skipped`, `errors`, `duplicate_of`, `fields`, `error`),
 `created_at`. Diagnostics only, and the only table `Pruner` deletes freely.
 
 ### `sensei_audit_entries`

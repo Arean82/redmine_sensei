@@ -50,6 +50,10 @@ Nothing yet.
   (`Gem::LoadError: listen is not part of the bundle`) that aborts
   `RAILS_ENV=development` when the bundle excludes the development group, with
   the fix and its revert.
+- `docs/ARCHITECTURE.md` now matches the schema: the four budget and scheduling
+  columns on `sensei_rules`, `rejection_reason` on `sensei_proposals`,
+  `details_payload` on `sensei_runs`, `issue_scheduled` in the trigger list, and
+  the `ScheduledSweepJob`, `LocaleReport` and `SenseiMcpController` components.
 - Removed a stale feature bullet that described the old `STALE_DAYS`/`LIMIT`
   triage task, and a `$REDMINE_HOME` placeholder left in the uninstall block.
 - The Verify snippet prints the version and the four new columns without
