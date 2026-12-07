@@ -19,6 +19,9 @@ get 'projects/:project_id/sensei_search', :to => 'sensei_search#index', :as => '
 
 get  'projects/:project_id/sensei_chat', :to => 'sensei_chat#show', :as => 'project_sensei_chat'
 post 'projects/:project_id/sensei_chat', :to => 'sensei_chat#create'
+# Server-sent events. A separate path, so the JSON and HTML contracts of the
+# action above never change shape because of a query parameter.
+post 'projects/:project_id/sensei_chat/stream', :to => 'sensei_chat#stream', :as => 'project_sensei_chat_stream'
 
 post 'projects/:project_id/sensei/analyze/:issue_id', :to => 'sensei_analysis#create', :as => 'sensei_analyze_issue'
 

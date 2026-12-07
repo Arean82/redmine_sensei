@@ -42,10 +42,19 @@
   <% end %>
 </div>
 
-<%= form_tag project_sensei_chat_path(@project), :method => :post, :id => 'sensei-chat-form' do %>
+<%# The stream URL and the token travel with the form, so the behaviour layer can
+    stream the answer without a second config surface. Without JavaScript the form
+    posts to the action above and the answer arrives on the next page. %>
+<%= form_tag project_sensei_chat_path(@project), :method => :post, :id => 'sensei-chat-form',
+             :data => { :sensei_stream_url => project_sensei_chat_stream_path(@project),
+                        :sensei_csrf => form_authenticity_token,
+                        :sensei_streaming => l(:label_sensei_chat_streaming),
+                        :sensei_stream_failed => l(:label_sensei_chat_stream_failed) } do %>
   <p>
     <%= text_area_tag 'question', '', :rows => 3, :cols => 80, :id => 'sensei-chat-question',
                       :placeholder => l(:label_sensei_chat_placeholder) %>
   </p>
-  <p><%= submit_tag l(:label_sensei_chat_send) %></p>
+  <p><%= submit_tag l(:label_sensei_chat_send), :data => { :sensei_chat_submit => '' } %></p>
 <% end %>
+
+<div id="sensei-chat-live" class="sensei-chat-live" aria-live="polite"></div>

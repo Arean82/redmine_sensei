@@ -26,6 +26,17 @@ class SenseiChatServiceTest < ActiveSupport::TestCase
       lowered = text.to_s.downcase
       %w[recipe print broken].map { |word| lowered.include?(word) ? 1.0 : 0.0 } + [0.1]
     end
+
+    # Streams the stored content in three arbitrary pieces, so the caller sees the
+    # same bytes split as a provider would send them.
+    def chat_stream(messages, model: nil, tools: nil)
+      @calls << messages
+      pieces = [@content[0, 7], @content[7, 9], @content[16..].to_s]
+      pieces.each { |piece| yield piece unless piece.empty? }
+      RedmineSensei::LlmClient::Response.new(:content => @content, :model => 'fake',
+                                             :prompt_tokens => nil, :completion_tokens => nil,
+                                             :latency_ms => nil)
+    end
   end
 
   def setup
@@ -124,4 +135,43 @@ class SenseiChatServiceTest < ActiveSupport::TestCase
 
     assert_equal 'not configured', reply.error
   end
+
+  def test_streaming_yields_the_answer_text_as_it_arrives
+    seen = +''
+    reply = service('{"answer":"Because #1 is open.","proposal":null}')
+            .ask_streaming('why is it blocked') { |delta| seen << delta }
+
+    assert_equal 'Because #1 is open.', seen, 'the caller sees only the answer, not the JSON'
+    assert_equal 'Because #1 is open.', reply.answer
+  end
+
+  def test_streaming_stores_the_same_rows_as_a_blocking_call
+    service('{"answer":"Because #1 is open."}').ask_streaming('why') { |_delta| }
+
+    rows = @chat.messages.to_a
+    assert_equal %w[user assistant], rows.map(&:role)
+    assert_equal 'Because #1 is open.', rows.last.content
+  end
+
+  def test_streaming_emits_nothing_when_the_question_is_empty
+    seen = +''
+    reply = service('{"answer":"x"}').ask_streaming('   ') { |delta| seen << delta }
+
+    assert_equal 'empty question', reply.error
+    assert_equal '', seen
+  end
+
+  def test_streaming_still_creates_a_proposal
+    proposal_count = SenseiProposal.count
+    rule = SenseiRule.create!(:name => 'Stream rule', :trigger_event => 'issue_created',
+                              :instruction => 'x', :allowed_fields => %w[priority_id])
+    reply = service('{"answer":"Raise it","proposal":{"changes":{"priority_id":6},"rationale":"x"}}')
+            .ask_streaming('raise it') { |_delta| }
+
+    assert_not_nil reply.proposal
+    assert_equal proposal_count + 1, SenseiProposal.count
+  ensure
+    rule&.destroy
+  end
+
 end

@@ -9,6 +9,7 @@ require 'json'
 # Redmine's own API key and every tool checks the caller's project permission.
 class SenseiMcpController < ApplicationController
   PROTOCOL_VERSION = '2025-06-18'
+  MAX_LISTED = 100
 
   accept_api_auth :handle
   skip_before_action :check_if_login_required
@@ -99,14 +100,24 @@ class SenseiMcpController < ApplicationController
 
   # ---- tools ---------------------------------------------------------------
 
+  # The project filter is applied in SQL, before the cap, for two reasons: the cap
+  # then counts rows the caller may actually see, and `summarize` needs
+  # `proposal.project` nowhere, so preloading it per row is not worth a query.
+  #
+  # Filtering after the fetch instead would answer with fewer than 100 rows — or
+  # none — for a user who belongs to only some of the projects, and it cost one
+  # `allowed_to?` call per proposal plus the N+1 on `issue.project` that
+  # `summarize` never reads.
   def list_proposals(arguments)
     status = arguments['status'].to_s
-    scope = SenseiProposal.newest_first.includes(:issue, :rule)
+    allowed = Project.allowed_to_condition(User.current, :view_sensei_proposals)
+    scope = SenseiProposal.newest_first
+                          .includes(:issue)
+                          .includes(:rule)
+                          .where(:project_id => Project.where(allowed).select(:id))
     scope = scope.where(:status => status) if SenseiProposal::STATUSES.include?(status)
-    scope = scope.joins(:issue).limit(100)
 
-    visible = scope.select { |proposal| User.current.allowed_to?(:view_sensei_proposals, proposal.project) }
-    { :proposals => visible.map { |proposal| summarize(proposal) } }
+    { :proposals => scope.limit(MAX_LISTED).map { |proposal| summarize(proposal) } }
   end
 
   def get_proposal(arguments)

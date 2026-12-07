@@ -37,7 +37,45 @@ module RedmineSensei
       SenseiUsage.record(@user, :prompt_tokens => response.prompt_tokens,
                                 :completion_tokens => response.completion_tokens)
       parsed = JsonReader.extract_object(response.content) || { 'answer' => response.content.to_s }
+      complete(parsed, hits)
+    rescue LlmClient::Error => e
+      Reply.new(:answer => nil, :error => e.message)
+    end
 
+    # The same exchange, but the visible answer text is yielded as it arrives.
+    # Only presentation changes: the message is stored and a proposal is built
+    # exactly as in `ask`, and only once the reply is complete. A caller that
+    # disconnects leaves a stored user message and no answer, which `ask` could
+    # do too — the row is not a partial one, because it is written at the end.
+    def ask_streaming(question, &on_text)
+      text = question.to_s.strip
+      return Reply.new(:answer => nil, :error => 'empty question') if text.empty?
+      return Reply.new(:answer => nil, :error => 'not configured') unless client.configured?
+      if SenseiUsage.over_quota?(@user)
+        return Reply.new(:answer => nil, :error => 'daily question limit reached')
+      end
+
+      @chat.messages.create!(:role => 'user', :content => text)
+      hits = retrieve(text)
+
+      extractor = AnswerExtractor.new { |visible| on_text&.call(visible) }
+      response = client.chat_stream(messages(text, hits)) { |delta| extractor.feed(delta) }
+      # A streamed response carries no usage block, so the call is counted and the
+      # tokens are not. The quota counts calls, which is what it is for.
+      SenseiUsage.record(@user, :prompt_tokens => response.prompt_tokens,
+                                :completion_tokens => response.completion_tokens)
+      parsed = JsonReader.extract_object(response.content) || { 'answer' => response.content.to_s }
+      complete(parsed, hits)
+    rescue LlmClient::Error => e
+      Reply.new(:answer => nil, :error => e.message)
+    end
+
+    private
+
+    # The shared tail of both calls: what the model said becomes a stored message,
+    # and a suggested change becomes a proposal. Kept in one place so the blocking
+    # and the streaming path cannot drift apart.
+    def complete(parsed, hits)
       citations = citations_for(hits)
       proposal = proposal_from(parsed)
       message = @chat.messages.create!(:role => 'assistant',
@@ -46,11 +84,7 @@ module RedmineSensei
                                        :proposal_id => proposal&.id)
 
       Reply.new(:answer => message.content, :citations => citations, :proposal => proposal)
-    rescue LlmClient::Error => e
-      Reply.new(:answer => nil, :error => e.message)
     end
-
-    private
 
     # Reuses the same client, so a test can script retrieval and the answer from
     # one object and an operator only pays for one connection.

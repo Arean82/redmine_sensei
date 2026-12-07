@@ -48,6 +48,10 @@ alone is not a defence, which is why the output is validated rather than trusted
 10. **Conversation containment** (`ChatService`). A question cannot write: the only
     thing it may produce is a pending proposal, built through `Policy` like an
     analysis result, with `model: "chat"` recorded.
+11. **Streaming is presentation only** (`AnswerExtractor`). The streamed text is a
+    preview of the `answer` field; the stored message, its citations and any
+    proposal are built from the complete body by the same `ChatService#complete`
+    as the non-streaming call. A tampered delta cannot change what is stored.
 
 ## Credentials
 
@@ -67,7 +71,7 @@ responses.
 | `view_sensei_proposals` | Project | See proposals on the issue page and list |
 | `review_sensei_proposals` | Project | Approve, reject, revert |
 | `run_sensei_analysis` | Project | Trigger analysis manually |
-| `use_sensei_chat` | Project | Ask panel and skill test invocation |
+| `use_sensei_chat` | Project | Ask panel and its stream; skill test invocation stays administrator-only |
 | Rule management | Global | Administrators only |
 
 The cross-project proposal list is administrator-only because the permission
@@ -113,6 +117,7 @@ mode:
 | Surface | What leaves the server |
 | --- | --- |
 | Ask panel | The question, the titles and snippets of up to 6 indexed records the **asking user** may read, and the last 10 messages of that conversation |
+| Ask panel, streamed | Exactly the same request as the Ask panel: streaming changes how the answer comes back, not what is sent |
 | Retrieval index (`rake redmine_sensei:index`) | The title and snippet of every indexed issue, comment and wiki page in the project — as an embedding request, one per record |
 | Retrieval search | The query text, once, to embed it |
 

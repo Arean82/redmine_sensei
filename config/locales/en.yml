@@ -195,6 +195,8 @@ en:
   label_sensei_chat_intro: "Answers are built only from records you may read. Anything the model suggests is a proposal a person still has to approve."
   label_sensei_chat_empty: "No questions yet."
   label_sensei_chat_placeholder: "What is blocking the 4.2 release?"
+  label_sensei_chat_streaming: "Answering…"
+  label_sensei_chat_stream_failed: "The answer could not be completed. Try again."
   label_sensei_chat_send: "Ask"
   label_sensei_chat_proposal_created: "A proposal was created from this answer — review it"
   label_sensei_search: "Ask Sensei"

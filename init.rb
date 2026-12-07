@@ -35,11 +35,16 @@ Redmine::Plugin.register :redmine_sensei do
     permission :run_sensei_analysis, {
       sensei_analysis: [:create]
     }
-    # The Ask panel and skill invocation are their own capability, so a project can
-    # allow governed automation without letting anyone talk to the assistant.
+    # The Ask panel is its own capability, so a project can allow governed
+    # automation without letting anyone talk to the assistant.
+    #
+    # Skill test invocation is deliberately not here: its only entry point is the
+    # skills screen under Administration, it renders that admin layout, and it
+    # sends an arbitrary issue's text to the provider, so it stays administrator
+    # only. Declaring it here made the permission grant something no member could
+    # reach.
     permission :use_sensei_chat, {
-      sensei_chat: [:show, :create],
-      sensei_skills: [:invoke]
+      sensei_chat: [:show, :create]
     }
   end
 

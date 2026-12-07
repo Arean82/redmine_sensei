@@ -143,3 +143,12 @@ table.sensei-decisions td { border: 0; padding: 0 .4em 0 0; white-space: nowrap;
 .sensei-confidence--low { background: #f2dede; border-color: #e6c3c3; color: #a94442; }
 .sensei-confidence--medium { background: #fcf8e3; border-color: #efe3b8; color: #8a6d3b; }
 .sensei-confidence-missing { color: #999; }
+
+/* Ask panel: the live answer as it streams in. White-space is preserved so the
+   text does not reflow on every delta, and the state attribute lets the error
+   tone follow the same palette as the rest of the plugin. */
+.sensei-chat-live { white-space: pre-wrap; margin: 1em 0 0; }
+.sensei-chat-live:empty { display: none; }
+.sensei-chat-live[data-sensei-state="streaming"] { color: #555; }
+.sensei-chat-live[data-sensei-state="error"] { color: #a94442; }
+.sensei-chat-proposal { margin-top: .5em; }

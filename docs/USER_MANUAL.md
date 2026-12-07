@@ -471,7 +471,7 @@ Granted per role, per project, at **Administration → Roles and permissions**.
 | View Sensei proposals | Read proposals, changes and audit trail | Project module |
 | Review Sensei proposals | Approve, reject, revert | Project module |
 | Run Sensei analysis | Analyze now on an issue | Project module |
-| Use Sensei chat | The Ask panel and skill test invocation | Project module |
+| Use Sensei chat | The Ask panel, including its live answer stream | Project module |
 | Plugin administration | Settings, rules, budgets, prune, MCP switch | Redmine admin only |
 
 Two rules worth knowing:
@@ -574,7 +574,10 @@ What the panel does:
 - turns your question into a retrieval query, keeps the records **you** may read,
   and pastes their titles and snippets into the prompt;
 - answers with citations, each one a record that exists and that you can open;
-- stores the question and the answer in the conversation.
+- stores the question and the answer in the conversation;
+- shows the answer **as it is written**, instead of after the whole reply. Without
+  JavaScript, or on a browser without stream support, the panel falls back to the
+  ordinary submit and the answer appears on the next page.
 
 What it never does:
 

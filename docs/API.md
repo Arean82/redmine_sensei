@@ -16,7 +16,7 @@ module enabled:
 | `view_sensei_proposals` | `GET /sensei_proposals(/…).json`, `GET /projects/:project_id/sensei_search.json` |
 | `review_sensei_proposals` | `approve`, `reject`, `revert`, `bulk`, MCP approve/reject |
 | `run_sensei_analysis` | `POST /projects/:project_id/sensei/analyze/:issue_id.json` |
-| `use_sensei_chat` | `GET`/`POST /projects/:project_id/sensei_chat.json` |
+| `use_sensei_chat` | `GET`/`POST /projects/:project_id/sensei_chat.json`, `POST …/sensei_chat/stream` |
 
 Two endpoints additionally require **AI-first mode** and answer `403` in `default`
 mode whatever the key's permissions are: the retrieval search and the Ask panel.
@@ -232,6 +232,48 @@ message, so the next `GET` shows it.
 Nothing in this endpoint writes to an issue. A suggested change goes through
 `Policy` against an enabled rule of the project, exactly like an analysis result,
 and lands in the review queue with `model: "chat"`.
+
+## Stream an answer
+
+```
+POST /projects/:project_id/sensei_chat/stream?question=why+is+%231+blocked
+Accept: text/event-stream
+```
+
+AI-first only; needs `use_sensei_chat` on the project. Same permission and mode
+gates as the Ask panel, and the same side effects: the question and the answer are
+stored, and a suggested change becomes a pending proposal.
+
+The response is `text/event-stream`, and the status line is sent before the
+provider can fail, so failures arrive as an event rather than as a status code.
+`X-Accel-Buffering: no` is set so nginx does not hold the body back.
+
+| Event | Data | When |
+| --- | --- | --- |
+| `delta` | `{"delta": "Because #1 is "}` | Once per piece of answer text, as it arrives |
+| `error` | `{"error": "daily question limit reached"}` | Instead of `done`; nothing was stored |
+| `done` | `{"answer": "…", "citations": [...], "proposal_id": 31}` | Once, last |
+
+```
+event: delta
+data: {"delta":"Issue #1 is "}
+
+event: delta
+data: {"delta":"blocked by #4."}
+
+event: done
+data: {"answer":"Issue #1 is blocked by #4.","citations":[],"proposal_id":null}
+```
+
+Only the text of the `answer` field is streamed: the raw reply is a JSON object,
+and sending it verbatim would show the caller JSON scaffolding. The body that
+arrives by the end of the stream is the same object the non-streaming `POST`
+returns, so a client that ignores `delta` and reads only `done` behaves exactly
+like a client of the plain endpoint.
+
+`403` in `default` mode or without `use_sensei_chat`, and those are sent before any
+event. A streamed reply carries no token usage, so the call is counted in the
+per-user quota and its tokens are not.
 
 ## MCP endpoint
 

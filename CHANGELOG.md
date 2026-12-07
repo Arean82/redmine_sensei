@@ -132,8 +132,32 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   that has not been enabled for the issue's project. Before this, the table could
   only be filled from the console.
 
+- **Streaming answers** (slice 6, follow-up). `POST
+  /projects/:project_id/sensei_chat/stream` answers with server-sent events:
+  `delta` per piece of answer text, then one `done` carrying the stored answer,
+  its citations and any proposal, or `error`. Only the text of the `answer` field
+  is streamed — `AnswerExtractor` walks the reply once and decodes escapes, so the
+  panel never shows JSON scaffolding — and `JsonReader` still parses the finished
+  body, so this is presentation only. The panel streams through `fetch` and falls
+  back to the plain form when the browser cannot read a stream; `X-Accel-Buffering:
+  no` keeps nginx from buffering the body.
+
+### Changed
+
+- Skill **test invocation is now declared administrator-only**, which is what the
+  controller always enforced. `use_sensei_chat` no longer lists
+  `sensei_skills: [:invoke]`: its only entry point is the admin skills screen, it
+  renders that layout, and it sends an arbitrary issue's text to the provider, so
+  a member holding the chat permission must not reach it. The declaration and the
+  `before_action` now agree.
+
 ### Fixed
 
+- `list_proposals` over MCP filtered by `allowed_to?` **after** fetching the newest
+  100 proposals, so a caller belonging to only some projects received fewer rows
+  than the cap — or none — and every row cost a permission check plus an N+1 on
+  `issue.project` that `summarize` never reads. The project scope is now applied in
+  SQL before the limit, and the cap is a named constant.
 - The Ask panel was gated on `view_sensei_proposals` in addition to its own
   permission, so a role holding `use_sensei_chat` could open the project menu
   entry and then be refused. It now checks exactly the permission declared for

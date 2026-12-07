@@ -205,6 +205,30 @@ Two properties fall out of that shape and are asserted in
 may read, and the only thing that can be written is a proposal a person still has
 to approve.
 
+### Streaming
+
+`POST /projects/:project_id/sensei_chat/stream` is the same exchange with the
+socket held open:
+
+```
+client ──POST──▶ SenseiChatController#stream   (ActionController::Live)
+                      │
+                      ├─ ChatService#ask_streaming
+                      │     ├─ LlmClient#chat_stream ──▶ provider (stream: true)
+                      │     │        each delta ──▶ AnswerExtractor ──▶ event: delta
+                      │     └─ JsonReader on the finished body ──▶ stored message
+                      └─ event: done  {answer, citations, proposal_id}
+```
+
+`AnswerExtractor` is the only piece that exists for streaming: the reply is a JSON
+object, so the deltas are scanned once and only the characters of the `answer`
+string are forwarded. The extractor never decides what is stored — `JsonReader`
+parses the complete body — so a parsing mistake costs a shorter preview, not a
+wrong answer. `ChatService#complete` is shared by both paths, so a streamed answer
+and a blocking one produce the same rows, the same citations and the same
+proposal. A streamed reply carries no usage block, so the call is counted in the
+per-user quota and its tokens are not.
+
 ## Determinism boundary
 
 The model is treated as an untrusted proposal source. `Policy` is the boundary:

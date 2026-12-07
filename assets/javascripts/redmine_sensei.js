@@ -95,10 +95,133 @@
     refresh();
   }
 
+  // ---- Ask panel streaming -------------------------------------------------
+  //
+  // Server-sent events over fetch, so the answer appears while the provider is
+  // still writing it. Without fetch streaming the form keeps its normal submit,
+  // which the server still answers with a redirect.
+
+  function parseBlock(block, onEvent) {
+    var name = 'message';
+    var data = '';
+    block.split('\n').forEach(function (line) {
+      if (line.indexOf('event:') === 0) {
+        name = line.slice(6).trim();
+      } else if (line.indexOf('data:') === 0) {
+        data += line.slice(5).trim();
+      }
+    });
+    if (data === '') { return; }
+
+    var payload;
+    try { payload = JSON.parse(data); } catch (error) { return; }
+    onEvent(name, payload);
+  }
+
+  function readEvents(stream, onEvent) {
+    var reader = stream.getReader();
+    var decoder = new TextDecoder();
+    var buffer = '';
+
+    function drain() {
+      var boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        var block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        parseBlock(block, onEvent);
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+
+    function pump() {
+      return reader.read().then(function (result) {
+        if (result.done) { drain(); return; }
+        buffer += decoder.decode(result.value, { stream: true });
+        drain();
+        return pump();
+      });
+    }
+
+    return pump();
+  }
+
+  function initChatStream() {
+    var form = document.getElementById('sensei-chat-form');
+    if (!form) { return; }
+    if (!window.fetch || !window.ReadableStream || !window.TextDecoder) { return; }
+
+    var url = form.getAttribute('data-sensei-stream-url');
+    var token = form.getAttribute('data-sensei-csrf');
+    var streamingLabel = form.getAttribute('data-sensei-streaming') || '';
+    var failedLabel = form.getAttribute('data-sensei-stream-failed') || '';
+    var live = document.getElementById('sensei-chat-live');
+    var field = document.getElementById('sensei-chat-question');
+    var submit = form.querySelector('[data-sensei-chat-submit]');
+    if (!url || !live || !field) { return; }
+
+    var busy = false;
+
+    function finish() {
+      busy = false;
+      if (submit) { submit.disabled = false; }
+    }
+
+    form.addEventListener('submit', function (event) {
+      var question = field.value.trim();
+      if (busy || question === '') { return; }
+
+      event.preventDefault();
+      busy = true;
+      if (submit) { submit.disabled = true; }
+      live.setAttribute('data-sensei-state', 'streaming');
+      live.textContent = streamingLabel;
+
+      var body = new FormData();
+      body.append('question', question);
+      body.append('authenticity_token', token || '');
+
+      window.fetch(url, {
+        method: 'POST',
+        body: body,
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': token || '', 'Accept': 'text/event-stream' }
+      }).then(function (response) {
+        if (!response.ok || !response.body) { throw new Error('stream unavailable'); }
+
+        return readEvents(response.body, function (name, payload) {
+          if (name === 'delta') {
+            live.textContent += payload.delta || '';
+          } else if (name === 'error') {
+            live.setAttribute('data-sensei-state', 'error');
+            live.textContent = payload.error || failedLabel;
+            finish();
+          } else if (name === 'done') {
+            // The stored conversation is the one source of truth for citations and
+            // the proposal link, so show it rather than rebuild it in script.
+            window.location.reload();
+          }
+        });
+      }).catch(function () {
+        live.setAttribute('data-sensei-state', 'error');
+        live.textContent = failedLabel;
+        finish();
+      });
+    });
+
+    // Ctrl/Cmd+Enter sends, matching the rest of Redmine's text areas.
+    field.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      }
+    });
+  }
+
   ready(function () {
     initBulk();
     initAutoSubmit();
     initLongText();
     initModeRow();
+    initChatStream();
   });
 })();

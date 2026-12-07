@@ -182,6 +182,7 @@ component, data-model and failure-mode reference:
 | Capability | Detail |
 | --- | --- |
 | Ask panel | Project-scoped conversation with cited answers; one conversation per user per project (`use_sensei_chat`) |
+| Streaming | The answer is written into the panel as the model produces it (server-sent events); without JavaScript the answer arrives on the next page |
 | Grounded answers | Context comes from the retrieval index, filtered by `Issue.visible` before any similarity is computed |
 | Ask, never write | A suggested change becomes a normal pending proposal and is validated by the same `Policy` as an analysis |
 | Retrieval search | `/projects/:id/sensei_search` over issues, comments and wiki pages, HTML and JSON |
@@ -377,7 +378,7 @@ grant permissions to roles (*Administration → Roles and permissions*):
 | `view_sensei_proposals` | Project | See proposals on the issue page, in the list and over the API |
 | `review_sensei_proposals` | Project | Approve, reject, revert, bulk actions, MCP approve/reject |
 | `run_sensei_analysis` | Project | *Analyze now* and the API analysis trigger |
-| `use_sensei_chat` | Project | The Ask panel and skill test invocation — separate from review, so a project can allow automation without letting anyone talk to the assistant |
+| `use_sensei_chat` | Project | The Ask panel and its stream — separate from review, so a project can allow automation without letting anyone talk to the assistant. Skill test invocation stays administrator-only |
 | Rule management | Global | Administrators only: a rule decides which fields any project's issues may change |
 
 The cross-project proposal list is administrator-only, because Redmine's
@@ -465,6 +466,7 @@ GET  /sensei_models.json
 GET  /projects/:project_id/sensei_search.json?q=...      # AI-first only
 GET  /projects/:project_id/sensei_chat.json              # AI-first only
 POST /projects/:project_id/sensei_chat.json
+POST /projects/:project_id/sensei_chat/stream            # SSE, AI-first only
 ```
 
 The two AI-first endpoints answer `403` while the plugin is in `default` mode,
@@ -553,10 +555,10 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 
 ## Testing
 
-39 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
+41 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
 
 ```
-392 runs, 969 assertions, 0 failures, 0 errors, 0 skips
+414 runs, 1027 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh
@@ -568,8 +570,8 @@ stale, permission refusal, dry run), analyzer (prompt, dedup, budgets), JSON
 reader, settings, provider client (retries, error mapping, `response_format`
 fallback), pruner, dispatcher, scheduler sweep, MCP tools, locale integrity, the
 tool registry and loop, the skill registry and per-project gate, retrieval,
-the Ask panel, the eight AI-first safety invariants, and every HTML and JSON
-controller.
+the Ask panel including its answer stream and the text extractor behind it, the
+eight AI-first safety invariants, and every HTML and JSON controller.
 
 ### Running the suite on a machine that is not CI
 

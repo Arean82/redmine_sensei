@@ -223,4 +223,38 @@ class SenseiSkillsControllerTest < ActionController::TestCase
     rule&.destroy
   end
 
+
+  # The alignment: `use_sensei_chat` grants the Ask panel only. Test invoke lives
+  # on the admin skills screen, renders that layout and sends an arbitrary issue's
+  # text to the provider, so a project member is refused even when they hold the
+  # chat permission.
+  def test_a_member_with_the_chat_permission_cannot_test_invoke
+    project = Project.find(1)
+    project.enabled_module_names = (project.enabled_module_names + ['sensei']).uniq
+    project.save!
+    RedmineSensei.register_skill('invokable', :label => 'Invokable')
+    rule = SenseiRule.create!(:name => 'R', :trigger_event => 'issue_created',
+                              :instruction => 'x', :allowed_fields => %w[priority_id])
+    role = Role.create!(:name => 'Chat only', :permissions => %i[view_project use_sensei_chat])
+    member = Member.find_by!(:project_id => project.id, :user_id => 2)
+    member.roles = member.roles.to_a + [role]
+    member.save!
+    @request.session[:user_id] = 2
+
+    assert User.find(2).allowed_to?(:use_sensei_chat, project), 'precondition'
+
+    post :invoke, :params => { :skill_key => 'invokable', :rule_id => rule.id,
+                               :issue_id => Issue.find(1).id }
+
+    assert_response :forbidden
+  ensure
+    if member
+      member.reload
+      member.roles = member.roles.to_a.reject { |candidate| candidate.name == 'Chat only' }
+      member.save!
+    end
+    role&.destroy
+    rule&.destroy
+  end
+
 end

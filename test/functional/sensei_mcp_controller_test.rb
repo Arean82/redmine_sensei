@@ -134,4 +134,33 @@ class SenseiMcpTest < Redmine::IntegrationTest
 
     assert_includes [401, 403], @response.status
   end
+
+  # The project filter runs in SQL before the cap, so a proposal in a project the
+  # caller cannot review never reaches the answer — and never costs a row of the
+  # 100. Before the fix this was a per-row `allowed_to?` after the fetch.
+  def test_list_proposals_skips_a_project_the_caller_cannot_review
+    other = Project.where.not(:id => @project.id).first
+    skip 'the fixtures have only one project' if other.nil?
+
+    other.update_columns(:status => Project::STATUS_ARCHIVED)
+    hidden = SenseiProposal.create!(:rule => @rule, :issue => @issue,
+                                    :project_id => other.id, :status => 'pending',
+                                    :changes => { 'priority_id' => 5 }, :baseline => {})
+
+    payload = tool_payload(call_tool('list_proposals', :status => 'pending'))
+
+    refute_includes payload['proposals'].map { |row| row['id'] }, hidden.id
+    assert_includes payload['proposals'].map { |row| row['id'] }, @proposal.id
+  ensure
+    hidden&.destroy
+    other&.update_columns(:status => Project::STATUS_ACTIVE)
+  end
+
+  def test_list_proposals_returns_at_most_the_cap
+    stub_const(SenseiMcpController, :MAX_LISTED, 1) do
+      payload = tool_payload(call_tool('list_proposals'))
+      assert_operator payload['proposals'].size, :<=, 1
+    end
+  end
+
 end
