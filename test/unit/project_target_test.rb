@@ -16,9 +16,16 @@ class SenseiProjectTargetTest < ActiveSupport::TestCase
     Setting['plugin_redmine_sensei'] = { 'enabled' => '1', 'endpoint' => 'https://x/v1',
                                          'api_key' => 'k', 'model' => 'm' }
     Setting.clear_cache
+    # The skill and tool registries are global, and another test file may have
+    # reset them. Starting from the real shipped state keeps this file independent
+    # of test order, which is what CI caught.
+    RedmineSensei.reset_skills!
+    RedmineSensei::BuiltinTools.register_all!
   end
 
   def teardown
+    RedmineSensei.reset_skills!
+    RedmineSensei::BuiltinTools.register_all!
     SenseiProposal.delete_all
     SenseiRule.where(:name => %w[ProjectRule IssueRule]).destroy_all
     @project.reload

@@ -195,6 +195,12 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 
 ### Fixed
 
+- `SenseiProjectTargetTest` depended on the global skill/tool registries being in a
+  particular state, so `test_a_bound_skill_supplies_the_instruction_and_its_tools`
+  raised `UnknownTool: unknown tool(s) ["read_issue"]; known tools: []` when that
+  file ran after another file had reset them — red on `7.0-stable / Ruby 3.4`,
+  seed 38274. The class now resets and re-registers the shipped tools in `setup`,
+  so it no longer depends on test order.
 - `list_proposals` over MCP filtered by `allowed_to?` **after** fetching the newest
   100 proposals, so a caller belonging to only some projects received fewer rows
   than the cap — or none — and every row cost a permission check plus an N+1 on
