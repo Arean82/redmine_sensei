@@ -39,9 +39,17 @@ resources :sensei_skills do
 end
 resources :sensei_runs, :only => [:index]
 
+resources :sensei_mcp_servers, :except => [:show] do
+  member do
+    get 'test', :action => :test, :as => :test
+  end
+end
+
 get 'sensei_models', :to => 'sensei_models#index', :as => 'sensei_models'
 
 post 'sensei_mcp', :to => 'sensei_mcp#handle', :as => 'sensei_mcp'
+post 'sensei_mcp/register', :to => 'sensei_mcp#register', :as => 'sensei_mcp_register'
+post 'sensei_mcp/token', :to => 'sensei_mcp#token', :as => 'sensei_mcp_token'
 
 post 'sensei_maintenance/prune', :to => 'sensei_maintenance#prune', :as => 'sensei_prune'
 post 'sensei_maintenance/triage', :to => 'sensei_maintenance#triage', :as => 'sensei_sweep'

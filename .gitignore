@@ -25,13 +25,21 @@ yarn-error.log*
 
 # Editors and operating systems
 .DS_Store
+Thumbs.db
 .idea/
 .vscode/
 .ruby-lsp/
+.byebug_history
+.rake_tasks
 *.swp
 *.orig
 *.rej
 *~
+
+# Documentation build output and scratch captures
+/doc/
+/.yardoc/
+/docs/images/tmp/
 
 # Local environment and secrets
 .env

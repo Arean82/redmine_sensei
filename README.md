@@ -168,6 +168,8 @@ component, data-model and failure-mode reference:
 | Event triggers | `issue_created`, `issue_updated` (only when a governed field changed) |
 | Scheduled trigger | `issue_scheduled` with per-rule `stale_days` and `cooldown_days`, swept by cron or a button |
 | Manual trigger | *Analyze now* on the issue page, or `POST /projects/:id/sensei/analyze/:issue_id` |
+| Multi-agent analysis | Off by default. A leader splits the fields a rule allows across worker calls and merges the answers; the policy filter and approval path are unchanged |
+| Vector store | `internal` (plugin table, compared in Ruby) or `qdrant` (mirrored points, search answered by Qdrant, falls back to internal on failure) |
 | Optional auto-apply | Limited to description, priority and assignee; anything touching subject, tracker or status always waits for a person |
 | Deduplication | An identical pending proposal from the same rule is skipped and recorded |
 | Confidence | Per-field 0–100% from the model; the pending queue is ordered by the lowest one |
@@ -223,7 +225,8 @@ component, data-model and failure-mode reference:
 | Capability | Detail |
 | --- | --- |
 | REST API | Proposals: list, show, approve, reject, revert, bulk; analysis trigger; model list; retrieval search; Ask panel (AI-first only) |
-| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` and attachment `resources/list` / `resources/read` (off by default) |
+| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` and attachment `resources/list` / `resources/read` (off by default). Auth: Redmine API key, or an OAuth2 bearer token from `POST /sensei_mcp/token` after dynamic client registration at `POST /sensei_mcp/register`. `initialize` returns the live `instructions` from the settings |
+| MCP client | Administration → **MCP servers**: any number of external servers, each streamable HTTP or stdio, with its own prefix, token, cache lifetime, timeout and instructions. Discovered tools are registered read-only as `<prefix><tool>` (off until a server is added) |
 | Context providers | Other plugins can append prompt context via `RedmineSensei.register_context_provider` |
 | Provider key | Database setting or `REDMINE_SENSEI_API_KEY`, the environment taking precedence |
 
@@ -603,7 +606,7 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 interpreters — Ruby 3.3.8, 3.4.8 and 4.0.1:
 
 ```
-560 runs, 1494 assertions, 0 failures, 0 errors, 0 skips
+605 runs, 1612 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh
@@ -688,6 +691,40 @@ CI runs the same suite in `.github/workflows/ci.yml`:
 | 7.0-stable | 3.3, 3.4, 4.0 |
 
 Ruby 3.2 is end-of-life (2026-04-01) and is deliberately not tested.
+
+## Screenshots
+
+All four were captured from a live instance using the demo data described below;
+the project shown is the disposable `sensei-demo` sample.
+
+| Proposal review | Runs and usage |
+| --- | --- |
+| ![Proposal review](docs/images/proposal-review.png) | ![Runs](docs/images/runs.png) |
+
+| Ask panel (AI-first mode) | Project health |
+| --- | --- |
+| ![Ask panel](docs/images/ask-panel.png) | ![Project health](docs/images/project-health.png) |
+
+## Demo data for screenshots
+
+`script/sensei_demo_data.rb` creates a marked sample project — `sensei-demo`, three
+issues, one rule, one pending proposal and three runs — so screenshots and manual
+walkthroughs show real rows instead of empty tables. Everything it creates carries
+the same `sensei-demo` token, and the removal deletes exactly what the seeding
+created, including the demo role it adds for the screenshot account.
+
+```sh
+# add
+bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb add
+
+# remove
+bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb remove
+```
+
+Both commands are idempotent: `add` calls the removal first, so running it twice
+leaves one copy. It never touches usage counters, audit rows of real proposals, or
+any other project. Use `RAILS_ENV=production` when the instance you are
+photographing runs in production mode.
 
 ## Versioning and releases
 

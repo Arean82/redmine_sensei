@@ -18,7 +18,43 @@ class SenseiMcpController < ApplicationController
   accept_api_auth :handle
   skip_before_action :check_if_login_required
   before_action :require_mcp_user
-  before_action :require_mcp_enabled
+  before_action :require_mcp_enabled, :except => [:register, :token]
+  # The two OAuth actions cannot depend on a logged-in user: the caller has no
+  # session yet, which is the entire point of the grant. Declared after the
+  # before_action it skips, or Rails has no callback to remove.
+  skip_before_action :require_mcp_user, :only => [:register, :token]
+
+  # Dynamic client registration (RFC 7591): a client introduces itself and gets
+  # a client_id and a secret it must keep. The secret is returned exactly once.
+  def register
+    return head(:method_not_allowed, 'Allow' => 'POST') unless request.post?
+    return render :json => { :error => 'invalid_request' }, :status => :bad_request unless RedmineSensei.mcp_enabled?
+
+    payload = JSON.parse(request.raw_post) rescue {}
+    client, secret = SenseiMcpClient.register!(payload['client_name'].to_s)
+    render :json => { :client_id => client.client_id, :client_secret => secret,
+                      :grant_types => ['client_credentials'],
+                      :token_endpoint_auth_method => 'client_secret_post' },
+           :status => :created
+  end
+
+  # Client-credentials grant: the same permissions as an API key, with a lifetime
+  # so a leaked token stops working on its own.
+  def token
+    return head(:method_not_allowed, 'Allow' => 'POST') unless request.post?
+    return render :json => { :error => 'invalid_request' }, :status => :bad_request unless RedmineSensei.mcp_enabled?
+
+    grant = params[:grant_type].to_s
+    unless grant.empty? || grant == 'client_credentials'
+      return render :json => { :error => 'unsupported_grant_type' }, :status => :bad_request
+    end
+
+    client = SenseiMcpClient.authenticate(params[:client_id], params[:client_secret])
+    return render :json => { :error => 'invalid_client' }, :status => :unauthorized if client.nil?
+
+    raw, lifetime = client.issue_token!
+    render :json => { :access_token => raw, :token_type => 'Bearer', :expires_in => lifetime }
+  end
 
   def handle
     return head(:method_not_allowed, 'Allow' => 'POST') unless request.post?
@@ -43,10 +79,14 @@ class SenseiMcpController < ApplicationController
   def dispatch_rpc(id, method, params)
     case method
     when 'initialize'
-      rpc_result(id,
-                 :protocolVersion => PROTOCOL_VERSION,
+      result = { :protocolVersion => PROTOCOL_VERSION,
                  :capabilities => { :tools => {}, :resources => {} },
-                 :serverInfo => { :name => 'redmine_sensei', :version => RedmineSensei::VERSION })
+                 :serverInfo => { :name => 'redmine_sensei', :version => RedmineSensei::VERSION } }
+      # Read on every call, so an administrator editing the text changes what
+      # the next client is told without a restart.
+      instructions = RedmineSensei.settings['mcp_instructions'].to_s
+      result[:instructions] = instructions unless instructions.strip.empty?
+      rpc_result(id, result)
     when 'ping'
       rpc_result(id, {})
     when 'tools/list'
@@ -266,11 +306,31 @@ class SenseiMcpController < ApplicationController
   # The login filter is skipped so that a missing key is answered with JSON
   # rather than a redirect to the HTML login page, but an anonymous caller is
   # still refused: every tool acts as a person.
+  # An OAuth access token is a peer of the API key: it names the same
+  # administrator account, so a client that only knows the token still acts as
+  # an administrator and every tool keeps checking project permissions.
   def require_mcp_user
     return if User.current.logged?
+    return if oauth_token_user
 
     render :json => rpc_error(nil, -32000, 'authentication required'),
            :status => :unauthorized
+  end
+
+  def oauth_token_user
+    header = request.headers['Authorization'].to_s
+    prefix = 'Bearer '
+    return nil unless header.start_with?(prefix)
+
+    raw = header[prefix.length..].to_s.strip
+    token = SenseiMcpAccessToken.for(raw)
+    return nil if token.nil?
+
+    user = User.active.where(:admin => true).order(:id).first
+    return nil if user.nil?
+
+    User.current = user
+    user
   end
 
   def require_mcp_enabled

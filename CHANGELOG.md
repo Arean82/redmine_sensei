@@ -61,7 +61,7 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 
 ### Verified
 - Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
-  560 runs, 1494 assertions, 0 failures, 0 errors, 0 skips.
+  605 runs, 1612 assertions, 0 failures, 0 errors, 0 skips.
 
 ### Added
 
@@ -161,8 +161,8 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 - **Documentation and release** (slice 9). A **Modes** section and a mode table in
   the README, a new `docs/SKILLS.md` covering the skill schema, the
   tool registry and how to register a skill from another plugin, per-mode sections
-  in the user manual (now 22 sections, including the Ask panel, skills and
-  retrieval search), a rewritten `docs/API.md` with the search and Ask endpoints,
+  in the user manual (the manual was later rebuilt as an enterprise edition, see
+  below), a rewritten `docs/API.md` with the search and Ask endpoints,
   an architecture update for the seven new tables and the assistant flow, and
   `docs/release-notes/1.6.0.md`.
 - **Per-project skill enablement** (slice 7, completed). `sensei_skill_projects`
@@ -222,6 +222,17 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   editable.
 - **Inline completion on the wiki editor.** Emitted from the head hook scoped to
   `wiki#edit`, because this Redmine has no callable wiki form hook of its own.
+- **`docs/USER_MANUAL.md` rebuilt as an enterprise edition** — 43 chapters in six
+  parts plus three appendices, with document control and revision history. New
+  material: requirements and compatibility, installation, upgrade/rollback and
+  uninstall, the provider and protocol chapter (six formats, credentials, the five
+  Bedrock families, JSON-envelope tool calling), a settings reference covering
+  every key in `DEFAULT_SETTINGS` including the two with no form field
+  (`scheduled_batch_limit`, `mcp_instructions`), modes, model routing and
+  second-pass review, auto-apply and the confidence floor, multi-agent analysis,
+  embeddings and vector stores, the MCP endpoint with OAuth2 and the MCP client,
+  security and data egress, an operations runbook, an FAQ, known limitations and
+  support/versioning. Every internal link and anchor is verified.
 
 - **Native Claude and native Gemini.** The client now speaks three wire formats
   through `RedmineSensei::Protocols`: OpenAI-compatible (unchanged), Anthropic

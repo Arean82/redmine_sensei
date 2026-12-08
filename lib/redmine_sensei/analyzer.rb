@@ -480,6 +480,13 @@ module RedmineSensei
     # One provider turn, or a bounded tool conversation when the rule names tools.
     # Returns the response and the invocation records to store on the run.
     def converse(run)
+      # Multi-agent mode splits the allowed fields between workers and merges the
+      # answers; the policy filter below is unchanged, so it cannot broaden a rule.
+      if Agents.enabled?
+        merged = Agents::Leader.new(self, run).call
+        return [merged, []] if merged
+      end
+
       tools = usable_tools
       return [client.chat(messages, :model => routed_model,
                                    :fallback_model => fallback_model,

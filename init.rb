@@ -63,6 +63,13 @@ Redmine::Plugin.register :redmine_sensei do
        html: { class: 'icon icon-bulb' },
        plugin: :redmine_sensei
 
+  menu :admin_menu, :sensei_mcp_servers,
+       { controller: 'sensei_mcp_servers', action: 'index' },
+       caption: :label_sensei_mcp_servers,
+       icon: 'server-authentication',
+       html: { class: 'icon icon-server-authentication' },
+       plugin: :redmine_sensei
+
   menu :admin_menu, :sensei_skills,
        { controller: 'sensei_skills', action: 'index' },
        caption: :label_sensei_skills,

@@ -240,6 +240,37 @@
       because exposing an endpoint and calling someone else's are separate
       decisions. %>
   <p>
+    <label for="settings_multi_agent"><%= l(:label_sensei_multi_agent) %></label>
+    <%= check_box_tag 'settings[multi_agent]', '1', settings['multi_agent'].to_s == '1' %>
+    <em class="info"><%= l(:label_sensei_multi_agent_info) %></em>
+  </p>
+
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_vector_store_legend) %></legend>
+    <p>
+      <label for="settings_vector_store"><%= l(:label_sensei_vector_store) %></label>
+      <%= select_tag 'settings[vector_store]',
+                     options_for_select([[l('sensei.vector_store.internal'), 'internal'],
+                                         [l('sensei.vector_store.qdrant'), 'qdrant']],
+                                        settings['vector_store'].presence || 'internal') %>
+      <em class="info"><%= l(:label_sensei_vector_store_info) %></em>
+    </p>
+    <p>
+      <label for="settings_qdrant_url"><%= l(:label_sensei_qdrant_url) %></label>
+      <%= text_field_tag 'settings[qdrant_url]', settings['qdrant_url'], :size => 50 %>
+      <em class="info"><%= l(:label_sensei_qdrant_url_info) %></em>
+    </p>
+    <p>
+      <label for="settings_qdrant_collection"><%= l(:label_sensei_qdrant_collection) %></label>
+      <%= text_field_tag 'settings[qdrant_collection]', settings['qdrant_collection'], :size => 30 %>
+    </p>
+    <p>
+      <label for="settings_qdrant_api_key"><%= l(:label_sensei_qdrant_api_key) %></label>
+      <%= password_field_tag 'settings[qdrant_api_key]', RedmineSensei.decrypt_api_key(settings['qdrant_api_key'].to_s), :size => 50 %>
+    </p>
+  </fieldset>
+
+  <p>
     <label for="settings_bedrock_envelope_tools"><%= l(:label_sensei_bedrock_envelope_tools) %></label>
     <%= check_box_tag 'settings[bedrock_envelope_tools]', '1', settings['bedrock_envelope_tools'].to_s != '0' %>
     <em class="info"><%= l(:label_sensei_bedrock_envelope_tools_info) %></em>

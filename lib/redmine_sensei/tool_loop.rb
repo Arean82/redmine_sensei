@@ -17,6 +17,7 @@ module RedmineSensei
       @messages = messages.map(&:dup)
       @tool_names = Array(tool_names).map(&:to_s)
       @context = context
+      prepend_tool_instructions!
       @max_calls = (max_calls || RedmineSensei.max_tool_calls).to_i
       @invocations = []
       @turns = 0
@@ -37,6 +38,15 @@ module RedmineSensei
     end
 
     private
+
+    # A remote server can describe how its own tools should be used; that text is
+    # prepended once, and only when one of its tools is actually offered.
+    def prepend_tool_instructions!
+      instructions = McpClient.applicable_instructions(@tool_names)
+      return if instructions.empty?
+
+      @messages.unshift(:role => 'system', :content => instructions)
+    end
 
     def definitions
       @definitions ||= begin

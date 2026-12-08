@@ -15,12 +15,13 @@ describes what is still open.
 - **State**: blocked on repository write access. Tagging and publishing are the
   maintainer's steps.
 
-### 2. No screenshots in the README
+### 2. Screenshots — done
 
-- **Evidence**: no `docs/images/` directory; the README carries no image beyond the
-  badge row.
-- **State**: blocked. A screenshot needs a running instance signed in as an
-  administrator, and this session has no credentials for one.
+- **Evidence**: `docs/images/` holds `proposal-review.png`, `runs.png`, `ask-panel.png`
+  and `project-health.png`, captured from the live instance through the demo data in
+  `script/sensei_demo_data.rb` and linked in the README "Screenshots" section.
+- **State**: closed. The ask panel and project health pages need AI-first mode, which
+  was set for the capture and restored to `default` afterwards.
 
 ## Closed
 
@@ -34,7 +35,7 @@ Replaced with `assert_select`, and no `assigns` or `assert_template` remains. Ru
 assertions, 0 failures, 0 errors, 0 skips on Ruby 3.3.8 (seeds 38274 and 777
 included). Those numbers were first measured on commit `8d6b442`; they have since
 been re-measured on the current working tree on three interpreters against
-Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 560 runs, 1494 assertions,
+Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 605 runs, 1612 assertions,
 0 failures, 0 errors, 0 skips. The Redmine 6.1 legs still have no local
 interpreter-independent run, so only the 7.0 side is locally proven.
 
@@ -119,7 +120,7 @@ A rule declares `target_type`; project rules propose `name`, `description` and
 ### 17. New surfaces undocumented — fixed
 
 `docs/API.md` documents the report, completion and MCP resource endpoints;
-`docs/SECURITY.md` lists their egress; the manual covers them in sections 23–24;
+`docs/SECURITY.md` lists their egress; the manual covers them in sections 31–32;
 locale keys replaced the hardcoded strings.
 
 ### 18. Inline completion on the wiki editor — implemented and verified

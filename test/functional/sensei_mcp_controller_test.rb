@@ -62,6 +62,19 @@ class SenseiMcpTest < Redmine::IntegrationTest
     assert_equal RedmineSensei::VERSION, body['result']['serverInfo']['version']
   end
 
+  def test_initialize_returns_the_configured_instructions
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1',
+                                        'mcp_instructions' => 'Ask before approving.' }
+    Setting.clear_cache
+
+    result = rpc('initialize')['result']
+
+    assert_equal 'Ask before approving.', result['instructions']
+  ensure
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1' }
+    Setting.clear_cache
+  end
+
   def test_tools_list_exposes_the_four_tools
     names = rpc('tools/list')['result']['tools'].map { |tool| tool['name'] }
 

@@ -18,7 +18,10 @@ class SenseiAnalysisController < ApplicationController
     rules = SenseiRule.enabled.for_project(@project).to_a
     return respond_failure('no enabled Sensei rule applies to this project', :unprocessable_entity) if rules.empty?
 
-    if ActiveModel::Type::Boolean.new.cast(params[:async])
+    # Queued unless the caller asks otherwise: an inline provider call can
+    # outlive the web timeout, and `async=0` is the explicit opt-out.
+    queued = params[:async].to_s.strip != '0'
+    if queued
       RedmineSensei::AnalyzeIssueJob.perform_later(@issue.id, 'manual')
       return respond_to do |format|
         format.html { redirect_to project_sensei_proposals_path(@project) }

@@ -15,9 +15,10 @@ module RedmineSensei
     MAX_CANDIDATES = 2000
     BATCH = 200
 
-    def initialize(settings = RedmineSensei.settings, client: nil)
+    def initialize(settings = RedmineSensei.settings, client: nil, vector_store: nil)
       @settings = settings
       @client = client || LlmClient.new(settings)
+      @vector_store = vector_store || VectorStores.for(settings)
     end
 
     def available?
@@ -51,6 +52,9 @@ module RedmineSensei
       query_vector = embed(text)
       return [] if query_vector.nil?
 
+      remote = vector_store.search(query_vector, limit, :project => project)
+      return hits_from_payloads(remote, identity, project, limit) unless remote.nil?
+
       entries = candidates(identity, project)
       scored = entries.filter_map do |entry|
         values = entry.values
@@ -68,6 +72,32 @@ module RedmineSensei
     end
 
     private
+
+    # Resolved lazily, so a caller that builds the retriever without a store (a
+    # test double, an older initializer) still gets the internal one rather than
+    # a NoMethodError.
+    def vector_store
+      @vector_store ||= VectorStores.for(@settings)
+    end
+
+    # Payloads carry only ids and text, so the same visibility rule the local
+    # path uses still applies: an entry is eligible only when its issue is
+    # visible to the asking user.
+    def hits_from_payloads(payloads, identity, project, limit)
+      visible = Issue.visible(identity)
+      visible = visible.where(:project_id => project.id) if project
+      visible_ids = visible.pluck(:id).to_set
+
+      payloads.filter_map do |payload|
+        issue_id = payload['issue_id']
+        kind = payload['kind'].to_s
+        next unless kind == 'wiki' || visible_ids.include?(issue_id)
+
+        Hit.new(:kind => kind, :record_id => payload['record_id'], :issue_id => issue_id,
+                :title => payload['title'], :snippet => payload['snippet'],
+                :score => payload['score'])
+      end.first(limit)
+    end
 
     # One visibility query, reused for every candidate: an entry is only eligible
     # when the issue it belongs to is visible to the asking user.
@@ -125,6 +155,9 @@ module RedmineSensei
       entry.source_updated_on = updated_on.to_s
       entry.values = vector
       entry.save!
+      # The local row is the source of truth; the external store is a mirror, so
+      # a failing Qdrant never loses an entry.
+      vector_store.mirror(entry, vector)
       true
     end
 

@@ -1,0 +1,58 @@
+<h2><%= l(:label_sensei_mcp_servers) %></h2>
+
+<div class="contextual">
+  <%= link_to l(:button_sensei_mcp_server_new), new_sensei_mcp_server_path, :class => 'icon icon-add' %>
+</div>
+
+<% if @legacy_enabled && @servers.empty? %>
+  <div class="flash warning">
+    <%= l(:text_sensei_mcp_legacy_in_use) %>
+    <% if @legacy_url.present? %>
+      <code><%= h(@legacy_url) %></code>
+    <% end %>
+  </div>
+<% end %>
+
+<% if @servers.empty? %>
+  <p class="nodata"><%= l(:label_sensei_mcp_servers_none) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_mcp_server_name) %></th>
+        <th><%= l(:label_sensei_mcp_server_transport) %></th>
+        <th><%= l(:label_sensei_mcp_server_target) %></th>
+        <th><%= l(:label_sensei_mcp_server_prefix) %></th>
+        <th><%= l(:label_sensei_mcp_server_tools) %></th>
+        <th><%= l(:label_sensei_mcp_server_enabled) %></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @servers.each do |server| %>
+        <tr>
+          <td><%= h(server.name) %></td>
+          <td><%= h(server.transport) %></td>
+          <td><%= h(server.http? ? server.url : [server.command, server.arguments].flatten.join(' ')) %></td>
+          <td><code><%= h(server.prefix) %></code></td>
+          <td>
+            <% tools = @cached[server] %>
+            <% if tools.nil? %>
+              <span class="sensei-mcp-unreachable"><%= l(:label_sensei_mcp_server_unreachable) %></span>
+            <% else %>
+              <%= tools.size %>
+            <% end %>
+          </td>
+          <td><%= server.enabled? ? l(:general_text_Yes) : l(:general_text_No) %></td>
+          <td class="buttons">
+            <%= link_to l(:button_sensei_mcp_server_test), test_sensei_mcp_server_path(server), :class => 'icon icon-reload' %>
+            <%= link_to l(:button_edit), edit_sensei_mcp_server_path(server), :class => 'icon icon-edit' %>
+            <%= link_to l(:button_delete), sensei_mcp_server_path(server),
+                        :method => :delete, :data => { :confirm => l(:text_are_you_sure) },
+                        :class => 'icon icon-del' %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

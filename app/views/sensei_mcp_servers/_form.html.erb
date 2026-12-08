@@ -1,0 +1,59 @@
+<%= labelled_form_for @server, :url => (@server.new_record? ? sensei_mcp_servers_path : sensei_mcp_server_path(@server)),
+                       :html => { :method => (@server.new_record? ? :post : :patch) } do |f| %>
+  <%= error_messages_for 'server' %>
+
+  <div class="box tabular">
+    <p>
+      <%= f.text_field :name, :size => 30, :required => true %>
+      <em class="info"><%= l(:text_sensei_mcp_server_name_info) %></em>
+    </p>
+    <p>
+      <%= f.select :transport, SenseiMcpServer::TRANSPORTS.map { |t| [l("sensei.mcp_transport.#{t}"), t] } %>
+      <em class="info"><%= l(:text_sensei_mcp_server_transport_info) %></em>
+    </p>
+    <p>
+      <%= f.text_field :url, :size => 60, :label => :label_sensei_mcp_server_url %>
+      <em class="info"><%= l(:text_sensei_mcp_server_url_info) %></em>
+    </p>
+    <p>
+      <%= f.text_field :command, :size => 40, :label => :label_sensei_mcp_server_command %>
+      <em class="info"><%= l(:text_sensei_mcp_server_command_info) %></em>
+    </p>
+    <p>
+      <%= f.text_area :arguments, :rows => 3, :cols => 50, :label => :label_sensei_mcp_server_arguments,
+                      :value => @server.arguments.join("\n") %>
+      <em class="info"><%= l(:text_sensei_mcp_server_arguments_info) %></em>
+    </p>
+    <p>
+      <%= f.password_field :token, :size => 50, :label => :label_sensei_mcp_server_token,
+                           :value => @server.token_plain %>
+      <em class="info"><%= l(:text_sensei_mcp_server_token_info) %></em>
+    </p>
+    <p>
+      <%= f.text_field :prefix, :size => 20, :label => :label_sensei_mcp_server_prefix %>
+      <em class="info"><%= l(:text_sensei_mcp_server_prefix_info) %></em>
+    </p>
+    <p>
+      <%= f.text_field :cache_minutes, :size => 6, :label => :label_sensei_mcp_server_cache_minutes %>
+      <em class="info"><%= l(:text_sensei_mcp_server_cache_minutes_info) %></em>
+    </p>
+    <p>
+      <%= f.text_field :timeout, :size => 6, :label => :label_sensei_mcp_server_timeout %>
+      <em class="info"><%= l(:text_sensei_mcp_server_timeout_info) %></em>
+    </p>
+    <p>
+      <%= f.text_area :instructions, :rows => 4, :cols => 60, :label => :label_sensei_mcp_server_instructions %>
+      <em class="info"><%= l(:text_sensei_mcp_server_instructions_info) %></em>
+    </p>
+    <p>
+      <%= f.check_box :read_only, :label => :label_sensei_mcp_server_read_only %>
+      <em class="info"><%= l(:text_sensei_mcp_server_read_only_info) %></em>
+    </p>
+    <p>
+      <%= f.check_box :enabled, :label => :label_sensei_mcp_server_enabled %>
+    </p>
+  </div>
+
+  <%= submit_tag l(:button_save) %>
+  <%= link_to l(:button_cancel), sensei_mcp_servers_path %>
+<% end %>

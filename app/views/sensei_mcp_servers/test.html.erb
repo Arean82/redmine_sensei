@@ -1,0 +1,26 @@
+<h2><%= l(:button_sensei_mcp_server_test) %> — <%= h(@server.name) %></h2>
+
+<% if @error %>
+  <div class="flash error"><%= h(@error) %></div>
+<% elsif @tools.empty? %>
+  <p class="nodata"><%= l(:label_sensei_mcp_servers_none_tools) %></p>
+<% else %>
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_mcp_tool_name) %></th>
+        <th><%= l(:label_sensei_mcp_tool_description) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @tools.each do |tool| %>
+        <tr>
+          <td><code><%= h(@server.prefix) %><%= h(tool['name']) %></code></td>
+          <td><%= h(tool['description'].to_s) %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>
+
+<%= link_to l(:button_back), sensei_mcp_servers_path %>

@@ -2,124 +2,170 @@
 
 require File.expand_path('../../test_helper', __FILE__)
 
-# The client half of MCP: discovering a remote server's tools and exposing them
-# to Sensei's read-only tool loop. No real HTTP: post is stubbed, so these tests
-# pin the protocol handling, the namespacing and the failure behaviour.
+# The client half of MCP: discovering a server's tools and exposing them to
+# Sensei's read-only tool loop. HTTP is stubbed here; the real wire format is
+# exercised over a socket in mcp_client_integration_test.rb.
 class SenseiMcpClientTest < ActiveSupport::TestCase
   def setup
     @previous_cache = Rails.cache
     Rails.cache = ActiveSupport::Cache::MemoryStore.new
     RedmineSensei::Tools.registry.clear
     @previous_settings = Setting['plugin_redmine_sensei']
-    Setting['plugin_redmine_sensei'] = {
-      'mcp_client_enabled' => '1',
-      'mcp_client_url' => 'https://mcp.example.com/mcp',
-      'mcp_client_timeout' => '5'
-    }
+    Setting['plugin_redmine_sensei'] = {}
     Setting.clear_cache
+    SenseiMcpServer.delete_all
   end
 
   def teardown
     Rails.cache = @previous_cache
     RedmineSensei::Tools.registry.clear
+    SenseiMcpServer.delete_all
     Setting['plugin_redmine_sensei'] = @previous_settings
     Setting.clear_cache
   end
 
-  def ok(body)
-    response = Net::HTTPOK.new('1.1', '200', 'OK')
-    response.instance_variable_set(:@body, body)
-    response.instance_variable_set(:@read, true)
-    response
+  def server(attributes = {})
+    SenseiMcpServer.create!({ :name => 'remote', :transport => 'http',
+                              :url => 'https://mcp.example.com/mcp',
+                              :prefix => 'remote_', :cache_minutes => 10, :timeout => 5,
+                              :read_only => true, :enabled => true }.merge(attributes))
   end
 
-  def tools_reply
-    {
-      'jsonrpc' => '2.0', 'id' => 1,
-      'result' => { 'tools' => [
-        { 'name' => 'lookup', 'description' => 'Look something up',
-          'inputSchema' => { 'type' => 'object', 'properties' => { 'q' => { 'type' => 'string' } } } }
-      ] }
-    }.to_json
+  def config(attributes = {})
+    RedmineSensei::McpClient.from_row(server(attributes))
   end
 
-  def test_nothing_is_fetched_when_the_client_is_disabled
-    Setting['plugin_redmine_sensei'] = { 'mcp_client_enabled' => '0' }
+  def tools_payload
+    { 'result' => { 'tools' => [
+      { 'name' => 'lookup', 'description' => 'Look something up',
+        'inputSchema' => { 'type' => 'object', 'properties' => { 'q' => { 'type' => 'string' } } } }
+    ] } }
+  end
+
+  def test_servers_come_from_the_table
+    server(:name => 'alpha')
+    server(:name => 'beta')
+
+    assert_equal %w[alpha beta], RedmineSensei::McpClient.servers.map(&:name)
+  end
+
+  def test_the_legacy_settings_entry_still_works
+    Setting['plugin_redmine_sensei'] = { 'mcp_client_enabled' => '1',
+                                        'mcp_client_url' => 'https://legacy.example.com/mcp',
+                                        'mcp_client_prefix' => 'old_' }
     Setting.clear_cache
 
-    refute RedmineSensei::McpClient.enabled?
-    RedmineSensei::McpClient.expects(:post).never
-    assert_equal [], RedmineSensei::McpClient.tools
+    configs = RedmineSensei::McpClient.servers
+    assert_equal 1, configs.size
+    assert_equal 'old_', configs.first.prefix
+    assert_equal 'https://legacy.example.com/mcp', configs.first.url
   end
 
-  def test_discovered_tools_are_registered_read_only_under_a_namespace
-    RedmineSensei::McpClient.stubs(:post).returns(ok(tools_reply))
+  def test_discovered_tools_are_registered_read_only_under_their_prefix
+    cfg = config
+    RedmineSensei::McpClient.stubs(:http_request).returns(tools_payload)
 
     assert_equal 1, RedmineSensei::McpClient.register_tools!
 
-    definition = RedmineSensei::Tools.fetch('mcp__lookup')
+    definition = RedmineSensei::Tools.fetch('remote_lookup')
     assert definition.read_only
     assert_equal 'Look something up', definition.description
-    assert_includes RedmineSensei::Tools.names, 'mcp__lookup'
+    assert_equal 'lookup', RedmineSensei::McpClient.remote_name(cfg, 'remote_lookup')
   end
 
-  def test_a_tool_call_is_forwarded_and_its_text_content_returned
-    RedmineSensei::McpClient.stubs(:post)
-                         .with(anything, includes('"tools/list"'), anything)
-                         .returns(ok(tools_reply))
-    RedmineSensei::McpClient.stubs(:post)
-                         .with(anything, includes('"tools/call"'), anything)
-                         .returns(ok({ 'jsonrpc' => '2.0', 'id' => 1,
-                                       'result' => { 'content' => [{ 'type' => 'text',
-                                                                     'text' => 'issue 42' }] } }.to_json))
+  def test_statements_from_two_servers_do_not_collide
+    config(:name => 'a', :prefix => 'a_')
+    config(:name => 'b', :prefix => 'b_')
+    RedmineSensei::McpClient.stubs(:http_request).returns(tools_payload)
+
+    assert_equal 2, RedmineSensei::McpClient.register_tools!
+    assert_includes RedmineSensei::Tools.names, 'a_lookup'
+    assert_includes RedmineSensei::Tools.names, 'b_lookup'
+  end
+
+  def test_a_tool_call_returns_its_text_content
+    cfg = config
+    RedmineSensei::McpClient.stubs(:http_request)
+                         .with { |_config, method, _params| method == 'tools/list' }
+                         .returns(tools_payload)
+    RedmineSensei::McpClient.stubs(:http_request)
+                         .with { |_config, method, _params| method == 'tools/call' }
+                         .returns('result' => { 'content' => [{ 'type' => 'text', 'text' => 'issue 42' }] })
 
     RedmineSensei::McpClient.register_tools!
-    result = RedmineSensei::Tools.execute('mcp__lookup', :context => {}, :arguments => { 'q' => '42' })
+    result = RedmineSensei::Tools.execute('remote_lookup', :context => {}, :arguments => { 'q' => '42' })
 
     assert_equal 'issue 42', result
-  end
-
-  def test_an_sse_response_is_understood
-    sse = "event: message\ndata: #{tools_reply}\n\n"
-    RedmineSensei::McpClient.stubs(:post).returns(ok(sse))
-
-    assert_equal 'lookup', RedmineSensei::McpClient.fetch_tools.first['name']
-  end
-
-  def test_an_error_payload_raises
-    RedmineSensei::McpClient.stubs(:post).returns(
-      ok({ 'jsonrpc' => '2.0', 'id' => 1, 'error' => { 'message' => 'nope' } }.to_json)
-    )
-
-    error = assert_raises(RedmineSensei::McpClient::Error) { RedmineSensei::McpClient.fetch_tools }
-    assert_includes error.message, 'nope'
+    assert_equal 'https://mcp.example.com/mcp', cfg.url
   end
 
   def test_a_dead_server_does_not_break_registration
-    RedmineSensei::McpClient.stubs(:post).raises(Errno::ECONNREFUSED)
+    config
+    RedmineSensei::McpClient.stubs(:http_request).raises(Errno::ECONNREFUSED)
 
     assert_equal 0, RedmineSensei::McpClient.register_tools!
     assert_empty RedmineSensei::Tools.names
   end
 
-  def test_the_prefix_and_cache_lifetime_come_from_the_settings
-    Setting['plugin_redmine_sensei'] = { 'mcp_client_enabled' => '1',
-                                        'mcp_client_url' => 'https://mcp.example.com/mcp',
-                                        'mcp_client_prefix' => 'remote_',
-                                        'mcp_client_cache_minutes' => '3' }
-    Setting.clear_cache
-    RedmineSensei::McpClient.stubs(:post).returns(ok(tools_reply))
+  def test_the_tool_list_is_cached
+    cfg = config
+    RedmineSensei::McpClient.expects(:http_request).once.returns(tools_payload)
 
-    RedmineSensei::McpClient.register_tools!
-
-    assert_includes RedmineSensei::Tools.names, 'remote_lookup'
-    assert_equal 'lookup', RedmineSensei::McpClient.remote_name('remote_lookup')
-    assert_equal 3, RedmineSensei::McpClient.cache_minutes
+    2.times { RedmineSensei::McpClient.tools(cfg) }
   end
 
-  def test_tools_are_cached_between_calls
-    RedmineSensei::McpClient.expects(:post).once.returns(ok(tools_reply))
+  def test_only_the_servers_whose_tools_are_used_contribute_instructions
+    server(:name => 'alpha', :prefix => 'a_', :instructions => 'Be careful.')
+    server(:name => 'beta', :prefix => 'b_', :instructions => 'Never write.')
 
-    2.times { RedmineSensei::McpClient.tools }
+    text = RedmineSensei::McpClient.applicable_instructions(['a_lookup'])
+
+    assert_includes text, 'alpha: Be careful.'
+    refute_includes text, 'Never write.'
+  end
+
+  def test_no_tools_means_no_instructions
+    server(:name => 'alpha', :prefix => 'a_', :instructions => 'Be careful.')
+
+    assert_equal '', RedmineSensei::McpClient.applicable_instructions([])
+  end
+
+  def test_a_stdio_server_is_reachable_through_a_spawned_process
+    script = File.join(Dir.tmpdir, "sensei_mcp_stdio_#{Process.pid}.rb")
+    File.write(script, <<~RUBY_SCRIPT)
+      require 'json'
+      line = $stdin.gets
+      request = JSON.parse(line)
+      puts({ 'jsonrpc' => '2.0', 'id' => request['id'],
+             'result' => { 'content' => [{ 'type' => 'text', 'text' => 'stdio ok' }] } }.to_json)
+    RUBY_SCRIPT
+    row = SenseiMcpServer.create!(:name => 'local', :transport => 'stdio', :command => RbConfig.ruby,
+                                  :arguments => [script], :prefix => 's_', :cache_minutes => 5,
+                                  :timeout => 10, :read_only => true, :enabled => true)
+    config = RedmineSensei::McpClient.from_row(row)
+
+    assert_equal 'stdio ok', RedmineSensei::McpClient.call_tool(config, 'anything', {})
+  ensure
+    File.delete(script) if script && File.exist?(script)
+  end
+
+  def test_a_missing_stdio_command_reports_itself
+    row = SenseiMcpServer.create!(:name => 'broken', :transport => 'stdio', :command => '/nonexistent/mcp',
+                                  :prefix => 'x_', :cache_minutes => 5, :timeout => 5,
+                                  :read_only => true, :enabled => true)
+    config = RedmineSensei::McpClient.from_row(row)
+
+    error = assert_raises(RedmineSensei::McpClient::Error) do
+      RedmineSensei::McpClient.fetch_tools(config)
+    end
+    assert_includes error.message, 'not found'
+  end
+
+  def test_an_error_payload_raises
+    cfg = config
+    RedmineSensei::McpClient.stubs(:http_request).returns('error' => { 'message' => 'nope' })
+
+    error = assert_raises(RedmineSensei::McpClient::Error) { RedmineSensei::McpClient.fetch_tools(cfg) }
+    assert_includes error.message, 'nope'
   end
 end

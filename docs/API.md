@@ -333,8 +333,8 @@ never reaches the provider. Each call is recorded in `sensei_usages`, so
 ## MCP endpoint
 
 A JSON-RPC 2.0 endpoint for MCP clients, disabled unless enabled in the plugin
-settings. Same API-key authentication; every tool is bound by project
-permissions.
+settings. Authentication is a Redmine API key **or** an OAuth2 bearer token;
+every tool is bound by project permissions either way.
 
 ```
 POST /sensei_mcp
@@ -342,6 +342,27 @@ X-Redmine-API-Key: <key>
 { "jsonrpc": "2.0", "id": 1, "method": "tools/call",
   "params": { "name": "list_proposals", "arguments": { "status": "pending" } } }
 ```
+
+### OAuth2
+
+Dynamic client registration (RFC 7591) and the client-credentials grant:
+
+```
+POST /sensei_mcp/register      {"client_name": "my-agent"}
+  → 201 {"client_id": "...", "client_secret": "...", "grant_types": ["client_credentials"]}
+
+POST /sensei_mcp/token         grant_type=client_credentials&client_id=...&client_secret=...
+  → 200 {"access_token": "...", "token_type": "Bearer", "expires_in": 3600}
+```
+
+The secret is returned once and stored only as a SHA-256 hash; the access token is
+stored hashed too and expires after an hour, so a leaked token stops working on
+its own. Send it as `Authorization: Bearer <token>` on `POST /sensei_mcp`.
+
+### instructions
+
+`initialize` returns an `instructions` field read from the plugin settings on
+every call, so an administrator's edit reaches the next client without a restart.
 
 Methods: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
 `resources/read`. Tools: `list_proposals`, `get_proposal`, `approve_proposal`,

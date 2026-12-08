@@ -46,6 +46,40 @@ class SenseiAnalysisControllerTest < ActionController::TestCase
     assert_includes @response.body, 'no enabled Sensei rule'
   end
 
+  def test_a_request_without_the_async_flag_is_queued
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '1' }
+    SenseiRule.create!(:name => 'Triage', :trigger_event => 'issue_created',
+                       :instruction => 'x', :allowed_fields => %w[priority_id],
+                       :project_id => @project.id)
+    previous = ActiveJob::Base.queue_adapter
+    ActiveJob::Base.queue_adapter = :test
+    clear_enqueued_jobs
+
+    assert_enqueued_with(:job => RedmineSensei::AnalyzeIssueJob, :args => [@issue.id, 'manual']) do
+      post_analyze
+    end
+  ensure
+    ActiveJob::Base.queue_adapter = previous
+  end
+
+  def test_async_zero_keeps_the_inline_path
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '1' }
+    SenseiRule.create!(:name => 'Triage', :trigger_event => 'issue_created',
+                       :instruction => 'x', :allowed_fields => %w[priority_id],
+                       :project_id => @project.id)
+    previous = ActiveJob::Base.queue_adapter
+    ActiveJob::Base.queue_adapter = :test
+    clear_enqueued_jobs
+    RedmineSensei::Analyzer.any_instance.stubs(:call).returns(nil)
+
+    assert_no_enqueued_jobs do
+      post :create, :params => { :project_id => @project.id, :issue_id => @issue.id,
+                                 :async => '0', :key => User.find(1).api_key }, :format => :json
+    end
+  ensure
+    ActiveJob::Base.queue_adapter = previous
+  end
+
   def test_async_enqueues_the_job_with_the_manual_event
     Setting['plugin_redmine_sensei'] = { 'enabled' => '1' }
     SenseiRule.create!(:name => 'Triage', :trigger_event => 'issue_created',

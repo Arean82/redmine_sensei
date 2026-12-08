@@ -1,126 +1,186 @@
 # frozen_string_literal: true
 
+require 'open3'
+
 module RedmineSensei
-  # Client side of MCP: connects to an external MCP server over its streamable
-  # HTTP transport, lists its tools and exposes them to Sensei's tool loop under
-  # a namespaced name.
+  # Client side of MCP. Each configured server (SenseiMcpServer) is discovered
+  # over its own transport — streamable HTTP or a spawned stdio process — and its
+  # tools are exposed to Sensei's read-only tool loop under a per-server prefix.
   #
-  # Two rules keep this safe. Nothing is fetched at boot — a provider that is
-  # down must not stop Redmine from starting — and every discovered tool is
-  # registered read-only, because Sensei's loop refuses anything else and a
-  # remote server cannot be trusted to keep that promise.
+  # Two rules keep this safe. Nothing is fetched at boot, so a provider that is
+  # down cannot stop Redmine from starting, and every discovered tool is
+  # registered read-only unless the server row says otherwise, because the loop
+  # refuses anything else anyway.
   class McpClient
     MAX_TOOLS = 50
     DEFAULT_PREFIX = 'mcp__'
     DEFAULT_CACHE_MINUTES = 10
-    CACHE_KEY = 'redmine_sensei/mcp_client/tools'
+    DEFAULT_TIMEOUT = 5
+    SETTINGS_SERVER_NAME = 'settings'
 
     class Error < StandardError; end
 
+    # A server row, or the legacy single-server configuration from the settings
+    # page, normalised to one shape so the rest of the client does not care.
+    Config = Struct.new(:id, :name, :transport, :url, :command, :arguments, :token,
+                        :prefix, :cache_minutes, :timeout, :read_only, :instructions,
+                        keyword_init: true) do
+      def http?
+        transport.to_s != 'stdio'
+      end
+
+      def stdio?
+        transport.to_s == 'stdio'
+      end
+    end
+
     class << self
-      def url
-        from_env = ENV['REDMINE_SENSEI_MCP_URL'].to_s.strip
-        return from_env if from_env.present?
+      def servers
+        rows = SenseiMcpServer.enabled.ordered
+        return rows.map { |row| from_row(row) } if rows.any?
 
-        RedmineSensei.settings['mcp_client_url'].to_s.strip
+        legacy = legacy_config
+        legacy ? [legacy] : []
       end
 
-      def token
-        from_env = ENV['REDMINE_SENSEI_MCP_TOKEN'].to_s.strip
-        return from_env if from_env.present?
-
-        RedmineSensei.decrypt_api_key(RedmineSensei.settings['mcp_client_token'].to_s.strip)
+      def from_row(row)
+        Config.new(:id => row.id, :name => row.name, :transport => row.transport,
+                   :url => row.url, :command => row.command, :arguments => row.arguments,
+                   :token => row.token_plain, :prefix => row.prefix, :cache_minutes => row.cache_minutes,
+                   :timeout => row.timeout, :read_only => row.read_only,
+                   :instructions => row.instructions)
       end
 
-      def enabled?
-        RedmineSensei.settings['mcp_client_enabled'].to_s == '1' && url.present?
+      # Backwards compatibility: an installation that configured the single server
+      # in the settings form keeps working after the table was introduced.
+      def legacy_config
+        return nil unless RedmineSensei.settings['mcp_client_enabled'].to_s == '1'
+
+        url = ENV['REDMINE_SENSEI_MCP_URL'].to_s.strip
+        url = RedmineSensei.settings['mcp_client_url'].to_s.strip if url.empty?
+        return nil if url.empty?
+
+        token = ENV['REDMINE_SENSEI_MCP_TOKEN'].to_s.strip
+        token = RedmineSensei.decrypt_api_key(RedmineSensei.settings['mcp_client_token'].to_s.strip) if token.empty?
+
+        Config.new(:id => nil, :name => SETTINGS_SERVER_NAME, :transport => 'http', :url => url,
+                   :command => nil, :arguments => [], :token => token,
+                   :prefix => setting_prefix, :cache_minutes => setting_cache_minutes,
+                   :timeout => setting_timeout, :read_only => setting_read_only,
+                   :instructions => nil)
       end
 
-      # Tool names carry the server prefix so a remote tool can never shadow a
-      # built-in one, and so the loop can tell where a call must go.
-      # The prefix and the cache lifetime are settings, not constants: a prefix is
-      # a naming convention the operator owns.
-      def prefix
+      def setting_prefix
         value = RedmineSensei.settings['mcp_client_prefix'].to_s.strip
         value.empty? ? DEFAULT_PREFIX : value
       end
 
-      def cache_minutes
+      def setting_cache_minutes
         value = RedmineSensei.settings['mcp_client_cache_minutes'].to_i
         value.positive? ? value : DEFAULT_CACHE_MINUTES
       end
 
-      def read_only?
+      def setting_timeout
+        value = RedmineSensei.settings['mcp_client_timeout'].to_i
+        value.positive? ? value : DEFAULT_TIMEOUT
+      end
+
+      def setting_read_only
         RedmineSensei.settings['mcp_client_read_only'].to_s != '0'
       end
 
-      def qualified_name(tool_name)
-        "#{prefix}#{tool_name}"
+      def enabled?
+        servers.any?
       end
 
-      def remote_name(qualified)
-        text = qualified.to_s
-        marker = prefix
-        text.start_with?(marker) ? text[marker.length..].to_s : nil
+      def cache_key(config)
+        "redmine_sensei/mcp_client/tools/#{config.id || config.name}"
       end
 
-      def tools(refresh: false)
-        return [] unless enabled?
-
-        Rails.cache.delete(CACHE_KEY) if refresh
-        cached = Rails.cache.read(CACHE_KEY)
+      def tools(config, refresh: false)
+        Rails.cache.delete(cache_key(config)) if refresh
+        cached = Rails.cache.read(cache_key(config))
         return cached if cached.is_a?(Array)
 
-        fetched = fetch_tools
-        Rails.cache.write(CACHE_KEY, fetched, :expires_in => cache_minutes.minutes)
+        fetched = fetch_tools(config)
+        Rails.cache.write(cache_key(config), fetched,
+                          :expires_in => (config.cache_minutes || DEFAULT_CACHE_MINUTES).minutes)
         fetched
       end
 
-      def reset!
-        Rails.cache.delete(CACHE_KEY)
+      def reset!(config = nil)
+        if config
+          Rails.cache.delete(cache_key(config))
+        else
+          servers.each { |server| Rails.cache.delete(cache_key(server)) }
+        end
       end
 
-      # Registers the discovered tools so a skill can name them. Called from the
-      # same place the built-ins are registered; failures are logged and skipped,
-      # never raised, because a plugin must not break boot over a remote server.
-      def register_tools!
-        return 0 unless enabled?
+      def qualified_name(config, tool_name)
+        "#{config.prefix}#{tool_name}"
+      end
 
+      def remote_name(config, qualified)
+        marker = config.prefix.to_s
+        text = qualified.to_s
+        text.start_with?(marker) ? text[marker.length..].to_s : nil
+      end
+
+      # Registers every discovered tool. Failures are logged and skipped, never
+      # raised: a dead server must not break boot or a request.
+      def register_tools!
         registered = 0
-        tools.first(MAX_TOOLS).each do |tool|
-          name = qualified_name(tool['name'])
-          Tools.register(name, :description => tool['description'].to_s,
-                               :parameters => tool['inputSchema'] || {},
-                               :read_only => read_only?,
-                               :handler => handler_for(tool['name']))
-          registered += 1
+        servers.each do |config|
+          begin
+            tools(config).first(MAX_TOOLS).each do |tool|
+              name = qualified_name(config, tool['name'])
+              Tools.register(name, :description => tool['description'].to_s,
+                                   :parameters => tool['inputSchema'] || {},
+                                   :read_only => config.read_only != false,
+                                   :handler => handler_for(config, tool['name']))
+              registered += 1
+            end
+          rescue StandardError => e
+            Rails.logger.warn("redmine_sensei: MCP server #{config.name} could not be used: #{e.class}: #{e.message}")
+          end
         end
         registered
-      rescue StandardError => e
-        Rails.logger.warn("redmine_sensei: could not register MCP client tools: #{e.class}: #{e.message}")
-        0
       end
 
-      def handler_for(remote)
+      # Instructions from the servers whose tools appear in `names`, in server
+      # order, each labelled so two servers cannot be confused.
+      def applicable_instructions(names)
+        used = Array(names).map(&:to_s)
+        return '' if used.empty?
+
+        parts = servers.filter_map do |config|
+          next nil unless used.any? { |name| name.start_with?(config.prefix.to_s) }
+
+          text = config.instructions.to_s.strip
+          next nil if text.empty?
+
+          "#{config.name}: #{text}"
+        end
+        parts.join("\n\n")
+      end
+
+      def handler_for(config, remote)
         lambda do |_context, arguments|
-          call_tool(remote, arguments)
+          call_tool(config, remote, arguments)
         end
       end
 
-      def call_tool(name, arguments = {})
-        result = request('tools/call', 'name' => name.to_s, 'arguments' => arguments || {})
-        text = result.dig('content') || result
-        render_result(text)
+      def call_tool(config, name, arguments = {})
+        result = request(config, 'tools/call', 'name' => name.to_s, 'arguments' => arguments || {})
+        render_result(result['content'] || result)
       end
 
-      def fetch_tools
-        result = request('tools/list', {})
+      def fetch_tools(config)
+        result = request(config, 'tools/list', {})
         list = result['tools']
         list.is_a?(Array) ? list.select { |tool| tool.is_a?(Hash) && tool['name'].is_a?(String) } : []
       end
 
-      # Content blocks come back as [{type: text, text: ...}], which the model
-      # reads best as plain text.
       def render_result(content)
         return content if content.is_a?(String)
 
@@ -131,14 +191,8 @@ module RedmineSensei
         end.join("\n")
       end
 
-      def request(method, params)
-        target = url
-        raise Error, 'no MCP client URL configured' if target.empty?
-
-        response = post(target, rpc_body(method, params), 1)
-        raise Error, "MCP server answered #{response.code}" unless response.is_a?(Net::HTTPSuccess)
-
-        payload = parse_response(response.body)
+      def request(config, method, params)
+        payload = config.http? ? http_request(config, method, params) : stdio_request(config, method, params)
         raise Error, payload['error'].to_s if payload['error']
 
         payload['result'] || {}
@@ -148,40 +202,46 @@ module RedmineSensei
         { :jsonrpc => '2.0', :id => 1, :method => method, :params => params }.to_json
       end
 
-      def post(target, body, redirects_left)
+      # ---- streamable HTTP --------------------------------------------------
+      def http_request(config, method, params)
+        raise Error, 'no MCP server URL configured' if config.url.to_s.strip.empty?
+
+        response = post(config, config.url, rpc_body(method, params), 1)
+        raise Error, "MCP server answered #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+
+        parse_response(response.body)
+      end
+
+      def post(config, target, body, redirects_left)
         uri = URI.parse(target)
         request = Net::HTTP::Post.new(uri.request_uri)
-        headers.each { |key, value| request[key] = value }
+        headers(config).each { |key, value| request[key] = value }
         request.body = body
-        response = http_for(uri).request(request)
+        response = http_for(uri, config.timeout).request(request)
 
         if response.is_a?(Net::HTTPRedirection) && redirects_left.positive?
           location = response['location'].to_s
-          return post(location, body, redirects_left - 1) if location.start_with?('http')
+          return post(config, location, body, redirects_left - 1) if location.start_with?('http')
         end
 
         response
       end
 
-      def headers
+      def headers(config)
         base = { 'Content-Type' => 'application/json',
                  'Accept' => 'application/json, text/event-stream' }
-        key = token
-        base['Authorization'] = "Bearer #{key}" unless key.empty?
+        token = config.token.to_s
+        base['Authorization'] = "Bearer #{token}" unless token.empty?
         base
       end
 
-      def http_for(uri)
+      def http_for(uri, timeout)
+        limit = timeout.to_i.positive? ? timeout.to_i : DEFAULT_TIMEOUT
         http = Net::HTTP.new(uri.host, uri.port)
         http.use_ssl = uri.scheme == 'https'
-        http.open_timeout = timeout
-        http.read_timeout = timeout
+        http.open_timeout = limit
+        http.read_timeout = limit
         http
-      end
-
-      def timeout
-        value = RedmineSensei.settings['mcp_client_timeout'].to_i
-        value.positive? ? value : 5
       end
 
       # The transport may answer JSON or an SSE stream; both carry one JSON-RPC
@@ -203,6 +263,49 @@ module RedmineSensei
         {}
       rescue JSON::ParserError => e
         raise Error, "MCP server returned unreadable JSON: #{e.message}"
+      end
+
+      # ---- stdio ------------------------------------------------------------
+      #
+      # One request per spawn: MCP over stdio is line-delimited JSON-RPC, and a
+      # short-lived process per call keeps a hung server from holding a pipe open
+      # for the rest of the request.
+      def stdio_request(config, method, params)
+        command = config.command.to_s
+        raise Error, 'no MCP command configured for the stdio server' if command.empty?
+
+        argv = [command] + Array(config.arguments).map(&:to_s)
+        output = nil
+        errors = ''
+        Open3.popen3(*argv) do |stdin, stdout, stderr, wait|
+          stdin.puts(rpc_body(method, params))
+          stdin.flush
+          stdin.close
+          output = read_line(stdout, config.timeout)
+          errors = stderr.read.to_s
+          wait.join
+        end
+        # An empty answer with something on stderr is a broken server, not an
+        # empty result: say which, or the operator has nothing to act on.
+        if output.to_s.strip.empty? && !errors.empty?
+          raise Error, "MCP stdio server failed: #{errors.strip.split("\n").first}"
+        end
+
+        parse_response(output.to_s)
+      rescue Errno::ENOENT => e
+        raise Error, "MCP stdio command not found: #{e.message}"
+      end
+
+      def read_line(io, timeout)
+        limit = timeout.to_i.positive? ? timeout.to_i : DEFAULT_TIMEOUT
+        line = nil
+        thread = Thread.new { line = io.gets }
+        unless thread.join(limit)
+          thread.kill
+          raise Error, "MCP stdio server did not answer within #{limit}s"
+        end
+
+        line
       end
     end
   end
