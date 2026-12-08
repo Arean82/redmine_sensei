@@ -100,6 +100,7 @@ module RedmineSensei
         :rule => rule,
         :issue => issue,
         :project_id => issue.project_id,
+        :target_type => rule.target_label,
         :status => 'pending',
         :changes => result.accepted,
         :baseline => Policy.new(issue, rule).baseline(result.accepted.keys),
@@ -198,7 +199,7 @@ module RedmineSensei
         { :role => 'user',
           :content => <<~TEXT }
             Administrator's task:
-            #{rule.instruction}
+            #{effective_instruction}
 
             Proposed changes:
             #{result.accepted.to_json}
@@ -220,14 +221,23 @@ module RedmineSensei
       RedmineSensei.fallback_model.presence
     end
 
+    # A project proposal is scoped by project, not by the issue that happened to
+    # trigger it: two issues surfacing the same project problem is one proposal.
     def duplicate_proposal(accepted)
-      SenseiProposal.pending.where(:issue_id => issue.id, :rule_id => rule.id).detect do |proposal|
-        proposal.changes == accepted
-      end
+      scope = if rule.project_target?
+                SenseiProposal.pending.where(:project_id => issue.project_id,
+                                             :target_type => 'project', :rule_id => rule.id)
+              else
+                SenseiProposal.pending.where(:issue_id => issue.id, :rule_id => rule.id)
+              end
+      scope.detect { |proposal| proposal.changes == accepted }
     end
 
     def maybe_auto_apply(proposal)
       return if RedmineSensei.dry_run?
+      # AUTO_APPLYABLE_FIELDS is a list of issue fields; a project write always
+      # waits for a person.
+      return if rule.project_target?
       return unless rule.auto_apply
 
       unsafe = proposal.changes.keys - RedmineSensei::AUTO_APPLYABLE_FIELDS
@@ -287,6 +297,8 @@ module RedmineSensei
     end
 
     def user_prompt
+      return project_prompt if rule.project_target?
+
       parts = []
       parts << "Project: #{issue.project.name}"
       parts << "Tracker: #{issue.tracker&.name}"
@@ -333,7 +345,7 @@ module RedmineSensei
       end
       parts << ''
       parts << "Task given by the administrator:"
-      parts << rule.instruction.to_s
+      parts << effective_instruction
       examples = feedback_examples
       if examples.any?
         parts << ''
@@ -357,6 +369,54 @@ module RedmineSensei
     # see — a private issue, a private note — never reaches the provider.
     def identity
       @identity ||= rule.author || User.anonymous
+    end
+
+    # A project rule writes to the project, so the prompt describes the project
+    # and its current custom values; the issue is only the evidence that made the
+    # mismatch visible, which is why it is included at the end.
+    def project_prompt
+      project = issue.project
+      parts = []
+      parts << "Project: #{project.name}"
+      parts << "Description:"
+      parts << project.description.to_s
+      parts << ''
+      parts << 'Current project fields:'
+      rule.allowed_fields.each do |field|
+        parts << "- #{field}: #{render_project_value(project, field)}"
+      end
+      parts << ''
+      parts << "Issue ##{issue.id} (the report that triggered this run):"
+      parts << "Subject: #{issue.subject}"
+      parts << issue.description.to_s
+      parts << ''
+      parts << 'Task given by the administrator:'
+      parts << effective_instruction
+      parts << ''
+      parts << project_reference_lists
+      parts.join("\n")
+    end
+
+    def render_project_value(project, field)
+      id = RedmineSensei.project_custom_field_id(field)
+      value = id.nil? ? project.read_attribute(field) : project.custom_field_value(id)
+      rendered = value.is_a?(Array) ? value.join(', ') : value.to_s
+      rendered.presence || '(empty)'
+    end
+
+    # Same job as reference_lists, for project custom fields: show the values a
+    # list field accepts so the model does not invent a label.
+    def project_reference_lists
+      blocks = rule.allowed_fields.filter_map do |field|
+        custom_field = RedmineSensei.project_custom_field_for(field)
+        next if custom_field.nil?
+
+        values = custom_field.possible_values.to_a
+        next if values.empty?
+
+        "#{field} values: #{values.join(', ')}"
+      end
+      blocks.join("\n")
     end
 
     def prompt_journals
@@ -450,7 +510,7 @@ module RedmineSensei
     def usable_tools
       return [] if RedmineSensei.max_tool_calls.zero?
 
-      named = rule.respond_to?(:tools) ? rule.tools : []
+      named = rule.respond_to?(:effective_tools) ? rule.effective_tools : []
       return [] if named.empty?
 
       Tools.assert_known!(named)
@@ -458,6 +518,12 @@ module RedmineSensei
     rescue Tools::UnknownTool => e
       Rails.logger.warn("redmine_sensei: rule #{rule.id} names an unknown tool: #{e.message}")
       []
+    end
+
+    # A rule bound to a skill speaks with the skill's instruction, so the same
+    # capability is not retyped into every rule that uses it.
+    def effective_instruction
+      rule.respond_to?(:effective_instruction) ? rule.effective_instruction : rule.instruction.to_s
     end
 
     def response_schema
@@ -499,6 +565,8 @@ module RedmineSensei
     end
 
     def reference_lists
+      return project_reference_lists if rule.project_target?
+
       blocks = []
       blocks << id_list('priority_id', priorities)
       blocks << id_list('tracker_id', issue.project ? issue.project.trackers.map(&:id) : [])

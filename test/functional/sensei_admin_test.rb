@@ -223,6 +223,85 @@ class SenseiRulesControllerTest < ActionController::TestCase
     assert rule.enabled?
   end
 
+  def test_the_rule_form_offers_the_target_choice
+    get :new
+
+    assert_response :success
+    assert_select 'select[name="sensei_rule[target_type]"]'
+    assert_includes @response.body, I18n.t('sensei.target.project')
+    # An issue rule, the default, offers the issue fields and not project ones.
+    assert_select 'input[name="sensei_rule[allowed_fields][]"][value="priority_id"]'
+    assert_select 'input[name="sensei_rule[allowed_fields][]"][value="name"]', 0
+  end
+
+  def test_the_rule_form_offers_kind_and_skill
+    RedmineSensei.register_skill('formbinder', :label => 'Form binder')
+    get :new
+
+    assert_response :success
+    assert_select 'select[name="sensei_rule[kind]"]'
+    assert_select 'select[name="sensei_rule[skill_key]"]'
+    assert_includes @response.body, 'Form binder'
+  ensure
+    RedmineSensei.reset_skills!
+    RedmineSensei::BuiltinTools.register_all!
+  end
+
+  def test_a_rule_can_be_saved_with_a_skill_binding
+    RedmineSensei.register_skill('formbinder', :label => 'Form binder')
+    assert_difference 'SenseiRule.count', 1 do
+      post :create, :params => {
+        :sensei_rule => {
+          :name => 'Bound rule', :trigger_event => 'issue_created', :instruction => 'x',
+          :kind => 'classification', :skill_key => 'formbinder',
+          :allowed_fields => %w[priority_id], :enabled => '1'
+        }
+      }
+    end
+
+    rule = SenseiRule.order(:id => :desc).first
+    assert_equal 'classification', rule.kind
+    assert_equal 'formbinder', rule.skill_key
+    assert rule.skill?
+  ensure
+    rule&.destroy
+    RedmineSensei.reset_skills!
+    RedmineSensei::BuiltinTools.register_all!
+  end
+
+  def test_a_project_rule_is_stored_with_its_target_and_project_fields
+    field = "#{RedmineSensei::PROJECT_CUSTOM_FIELD_PREFIX}#{ProjectCustomField.find(3).id}"
+
+    assert_difference 'SenseiRule.count', 1 do
+      post :create, :params => {
+        :sensei_rule => {
+          :name => 'Project metadata', :trigger_event => 'issue_created',
+          :instruction => 'Keep the project record current.',
+          :target_type => 'project', :allowed_fields => ['name', field], :enabled => '1'
+        }
+      }
+    end
+
+    rule = SenseiRule.order(:id => :desc).first
+    assert_equal 'project', rule.target_type
+    assert rule.project_target?
+    assert_equal ['name', field], rule.allowed_fields
+  ensure
+    rule&.destroy
+  end
+
+  def test_a_project_rule_that_carries_an_issue_field_is_rejected
+    assert_no_difference 'SenseiRule.count' do
+      post :create, :params => {
+        :sensei_rule => {
+          :name => 'Mixed', :trigger_event => 'issue_created', :instruction => 'x',
+          :target_type => 'project', :allowed_fields => %w[priority_id]
+        }
+      }
+    end
+    assert_response :success, 'the form is re-rendered with the error'
+  end
+
   def test_create_rejects_an_unknown_event
     assert_no_difference 'SenseiRule.count' do
       post :create, :params => {

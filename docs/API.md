@@ -16,7 +16,8 @@ module enabled:
 | `view_sensei_proposals` | `GET /sensei_proposals(/…).json`, `GET /projects/:project_id/sensei_search.json` |
 | `review_sensei_proposals` | `approve`, `reject`, `revert`, `bulk`, MCP approve/reject |
 | `run_sensei_analysis` | `POST /projects/:project_id/sensei/analyze/:issue_id.json` |
-| `use_sensei_chat` | `GET`/`POST /projects/:project_id/sensei_chat.json`, `POST …/sensei_chat/stream` |
+| `use_sensei_chat` | `GET`/`POST /projects/:project_id/sensei_chat.json`, `POST …/sensei_chat/stream`, `POST /sensei_completions` |
+| `view_sensei_reports` | `GET /projects/:project_id/sensei_report` |
 
 Two endpoints additionally require **AI-first mode** and answer `403` in `default`
 mode whatever the key's permissions are: the retrieval search and the Ask panel.
@@ -56,6 +57,7 @@ needs `view_sensei_proposals` there.
     "id": 12,
     "issue_id": 42,
     "project_id": 3,
+    "target_type": "issue",
     "status": "pending",
     "changes": { "priority_id": 5, "assigned_to_id": 7 },
     "rationale": "Customer reports a production outage.",
@@ -161,7 +163,8 @@ when the provider fails or does not implement `/models`.
 
 ## Proposal payload additions
 
-`GET /sensei_proposals/:id.json` includes the `changes` map, `confidence`
+`GET /sensei_proposals/:id.json` includes `target_type` (`issue` or `project`),
+the `changes` map, `confidence`
 (field name to percentage), `min_confidence`, and `rejection_reason` — one of the five codes after a rejection, `null` otherwise,
 so a client can always read the key. The HTML page also shows the value recorded
 before the proposal was made; the JSON payload does not expose that baseline.
@@ -275,6 +278,58 @@ like a client of the plain endpoint.
 event. A streamed reply carries no token usage, so the call is counted in the
 per-user quota and its tokens are not.
 
+## Project health report
+
+```
+GET /projects/:project_id/sensei_report?days=30
+```
+
+AI-first only; needs `view_sensei_reports` on the project. `days` defaults to 7
+and is clamped to 1–90. The numbers are plain aggregates over the project's own
+issues, time entries and comments; only `summary` can be written by the model,
+and it falls back to a fixed sentence when no provider is configured or the
+caller is over the daily limit.
+
+```json
+{
+  "metrics": {
+    "days": 30,
+    "open_issues": 12,
+    "overdue_issues": 3,
+    "stale_issues": 5,
+    "hours_logged": 41.5,
+    "comments_count": 27
+  },
+  "summary": "- Two releases are at risk\n- Three issues are past due"
+}
+```
+
+`403` in `default` mode or without the permission.
+
+## Inline completion
+
+```
+POST /sensei_completions
+project_id=my-project&text=<the text so far>
+```
+
+AI-first only; needs `use_sensei_chat` on the project named by `project_id`.
+Returns at most one or two sentences of continuation:
+
+```json
+{ "completion": " and the tray sensor reports a jam." }
+```
+
+Every failure — no provider, over the daily limit, provider error, a project the
+caller cannot use — answers `200` with `{"completion": ""}`, because a red error
+under a text area is worse than no suggestion. A `403` is returned only for a
+missing project, a missing permission or `default` mode, which are the cases the
+browser should not paper over.
+
+The prefix is capped at 1200 characters and a shorter prefix than 15 characters
+never reaches the provider. Each call is recorded in `sensei_usages`, so
+`user_daily_call_limit` covers inline completion as well as questions.
+
 ## MCP endpoint
 
 A JSON-RPC 2.0 endpoint for MCP clients, disabled unless enabled in the plugin
@@ -288,10 +343,56 @@ X-Redmine-API-Key: <key>
   "params": { "name": "list_proposals", "arguments": { "status": "pending" } } }
 ```
 
-Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Tools:
-`list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal`.
-A tool result carries JSON in `result.content[0].text`; failures come back as a
-JSON-RPC error with `-32000` (refused) or `-32602` (unknown tool).
+Methods: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
+`resources/read`. Tools: `list_proposals`, `get_proposal`, `approve_proposal`,
+`reject_proposal`. A tool result carries JSON in `result.content[0].text`;
+failures come back as a JSON-RPC error with `-32000` (refused) or `-32602`
+(unknown tool or bad parameter).
+
+### Resources: issue attachments
+
+`initialize` advertises `capabilities.resources`, so a client can discover the
+attachment surface.
+
+```
+POST /sensei_mcp
+{ "jsonrpc": "2.0", "id": 1, "method": "resources/list" }
+```
+
+Returns metadata only — never the bytes — for attachments of issues the caller
+may read, newest table order, at most 100 entries:
+
+```json
+{ "resources": [
+    { "uri": "sensei://issues/42/attachments/7",
+      "name": "error.log",
+      "description": "2048 bytes",
+      "mimeType": "text/plain" } ] }
+```
+
+Visibility is `Issue.visible(caller)`, so a private issue's attachment neither
+appears in the list nor resolves through `resources/read`. The listing never
+exposes a filename the caller could not already open in Redmine.
+
+```
+{ "jsonrpc": "2.0", "id": 2, "method": "resources/read",
+  "params": { "uri": "sensei://issues/42/attachments/7" } }
+```
+
+```json
+{ "contents": [ { "uri": "sensei://issues/42/attachments/7",
+                  "mimeType": "text/plain", "blob": "<base64>" } ] }
+```
+
+The URI shape is fixed: `sensei://issues/<issue_id>/attachments/<attachment_id>`,
+both ids numeric. Anything else is `-32602 Invalid resource URI`. An attachment
+larger than **5 MiB** is refused with `-32602` rather than base64'd into memory,
+and a row whose file is missing on disk is also `-32602`
+(`Attachment file is unavailable`) instead of a `-32603` internal error.
+
+Once the bytes reach an MCP client, that client decides what to do with them —
+including whether to send them to a model. That is outside what this plugin can
+govern, and it is why the file cap and the visibility check happen here.
 
 ## Trigger an analysis
 

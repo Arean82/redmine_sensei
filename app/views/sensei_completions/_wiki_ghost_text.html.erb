@@ -1,0 +1,70 @@
+<%# Wiki editor completion. There is no wiki form hook in this Redmine, so this is
+    rendered from the head hook, scoped to wiki#edit. Same contract as the issue
+    form: Tab accepts while a suggestion is on screen, everything else is left
+    alone, and the endpoint is the same gated action. %>
+<script>
+(function() {
+  var field = document.querySelector('textarea[name="content[text]"]');
+  if (!field) { return; }
+
+  var url = '<%= sensei_completions_path %>';
+  var projectId = '<%= j(project.identifier.to_s) %>';
+  var meta = document.querySelector('meta[name="csrf-token"]');
+  var token = meta ? meta.content : '';
+  var pending = null;
+  var suggestion = '';
+
+  var hint = document.createElement('div');
+  hint.className = 'sensei-ghost-hint';
+  hint.style.display = 'none';
+  field.parentNode.insertBefore(hint, field.nextSibling);
+
+  function clear() {
+    suggestion = '';
+    hint.textContent = '';
+    hint.style.display = 'none';
+  }
+
+  function ask() {
+    var body = new FormData();
+    body.append('project_id', projectId);
+    body.append('text', field.value);
+    body.append('authenticity_token', token);
+
+    fetch(url, {
+      method: 'POST',
+      body: body,
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': token, 'Accept': 'application/json' }
+    }).then(function (response) {
+      if (!response.ok) { return null; }
+      return response.json();
+    }).then(function (data) {
+      if (!data || !data.completion) { return; }
+      suggestion = data.completion;
+      hint.textContent = '<%= j(l(:label_sensei_completion_accept)) %> ' + suggestion;
+      hint.style.display = 'block';
+    }).catch(function () {});
+  }
+
+  field.addEventListener('input', function () {
+    clear();
+    if (pending) { clearTimeout(pending); pending = null; }
+    if (field.value.trim().length < 15) { return; }
+    pending = setTimeout(ask, 900);
+  });
+
+  field.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey) { return; }
+    if (suggestion === '') { return; }
+
+    event.preventDefault();
+    var separator = field.value.endsWith(' ') || field.value.endsWith('\n') ? '' : ' ';
+    field.value = field.value + separator + suggestion;
+    clear();
+    field.dispatchEvent(new Event('input'));
+  });
+
+  field.addEventListener('blur', clear);
+})();
+</script>

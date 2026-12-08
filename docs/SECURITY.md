@@ -48,7 +48,11 @@ alone is not a defence, which is why the output is validated rather than trusted
 10. **Conversation containment** (`ChatService`). A question cannot write: the only
     thing it may produce is a pending proposal, built through `Policy` like an
     analysis result, with `model: "chat"` recorded.
-11. **Streaming is presentation only** (`AnswerExtractor`). The streamed text is a
+11. **Inline completion is gated and metered** (`SenseiCompletionsController`). It
+    needs `use_sensei_chat` on a real project, only runs in AI-first mode, and
+    records every call in `sensei_usages`, so it cannot be used as an unmetered
+    proxy. It is the one surface that sends text the person has not saved.
+12. **Streaming is presentation only** (`AnswerExtractor`). The streamed text is a
     preview of the `answer` field; the stored message, its citations and any
     proposal are built from the complete body by the same `ChatService#complete`
     as the non-streaming call. A tampered delta cannot change what is stored.
@@ -57,8 +61,26 @@ alone is not a defence, which is why the output is validated rather than trusted
 
 The provider API key can live in the settings table or in the
 `REDMINE_SENSEI_API_KEY` environment variable, which takes precedence. Prefer the
-environment variable: Redmine stores settings in the database and includes them
-in backups and database dumps.
+environment variable — it never touches the database.
+
+When the key is stored through the settings page it is **encrypted** before it is
+written: the save path wraps it with `ActiveSupport::MessageEncryptor`
+(AES-256-GCM, key derived from `secret_key_base`) and stores it with an `enc:`
+prefix. Every reader — `RedmineSensei.api_key`, `LlmClient`, `ModelCatalog`,
+`Embedder` — decrypts it, so an `enc:` blob is never sent as a bearer token.
+
+What that does and does not buy:
+
+| Threat | Encrypted setting | `REDMINE_SENSEI_API_KEY` |
+| --- | --- | --- |
+| Database dump or backup leaks the key | **Protected** — ciphertext only | Protected (not in the DB) |
+| Compromised application server | **Not protected** — the key material is there | Not protected |
+| Attacker with `secret_key_base` | Not protected | Not protected |
+| Rotating `secret_key_base` | Old values stop decrypting and read as "no key" | Unaffected |
+
+It is therefore a second layer for one specific accident — a leaked dump — not a
+vault. A deployment that needs the key out of the database entirely should use
+the environment variable and leave the setting empty.
 
 The key is never written to logs. Provider errors are recorded with at most 200
 characters of the response body, which is the provider's error text for 4xx/5xx
@@ -71,7 +93,8 @@ responses.
 | `view_sensei_proposals` | Project | See proposals on the issue page and list |
 | `review_sensei_proposals` | Project | Approve, reject, revert |
 | `run_sensei_analysis` | Project | Trigger analysis manually |
-| `use_sensei_chat` | Project | Ask panel and its stream; skill test invocation stays administrator-only |
+| `use_sensei_chat` | Project | Ask panel, its stream, and inline completion; skill test invocation stays administrator-only |
+| `view_sensei_reports` | Project | The project health report |
 | Rule management | Global | Administrators only |
 
 The cross-project proposal list is administrator-only because the permission
@@ -118,15 +141,22 @@ mode:
 | --- | --- |
 | Ask panel | The question, the titles and snippets of up to 6 indexed records the **asking user** may read, and the last 10 messages of that conversation |
 | Ask panel, streamed | Exactly the same request as the Ask panel: streaming changes how the answer comes back, not what is sent |
+| Inline completion | The issue description as it is typed — **unsaved draft text** — up to 1200 characters, on a typing pause |
+| Health report | The project name and six aggregate counts. No issue text, no author names |
+| MCP `resources/read` | The attachment **bytes**, base64, to the MCP client — not to a model. That client decides whether to forward them, which this plugin cannot govern |
 | Retrieval index (`rake redmine_sensei:index`) | The title and snippet of every indexed issue, comment and wiki page in the project — as an embedding request, one per record |
 | Retrieval search | The query text, once, to embed it |
 
 Visibility for the assistant is evaluated for the user who asked, not for a rule's
 author, because a chat request has a real `User.current`. The index is filtered the
 same way at query time: `Issue.visible` runs **before** any vector is compared, so
-a private issue can never appear — not even as a score. Wiki pages are the one
-exception: a wiki entry is returned when its project is readable, because Redmine
-exposes wiki permissions per page and the index does not model them.
+a private issue can never appear — not even as a score.
+
+Wiki pages are filtered the same way, and that is exact rather than approximate:
+`WikiPage#visible?` is `allowed_to?(:view_wiki_pages, project)` — this Redmine has
+**no per-page wiki permission** for the index to miss, apart from a page's
+`protected` flag, which governs editing, not reading. So a wiki entry is returned
+exactly to people who may open that page, and to nobody else.
 
 If none of this is acceptable for a project, do not enable the Sensei module
 there, keep the plugin in `default` mode, or point the endpoint at a self-hosted

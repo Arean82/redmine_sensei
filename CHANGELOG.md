@@ -142,6 +142,48 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   back to the plain form when the browser cannot read a stream; `X-Accel-Buffering:
   no` keeps nginx from buffering the body.
 
+- **Encrypted API key at rest.** Saving the settings page now encrypts the provider
+  key before it is written, with `ActiveSupport::MessageEncryptor` keyed from
+  `secret_key_base`, stored with an `enc:` prefix. Every reader decrypts —
+  `RedmineSensei.api_key`, `LlmClient`, `ModelCatalog` and `Embedder` — so an
+  encrypted blob is never sent as a bearer token. `REDMINE_SENSEI_API_KEY` still
+  wins when set, and the settings page shows the plain key rather than the
+  ciphertext. This protects a leaked database dump; it does not protect a
+  compromised server, and `docs/SECURITY.md` says so.
+- **MCP attachment resources.** `resources/list` now returns metadata (URI, name,
+  size, MIME type) for attachments of issues the caller may read, capped at 100,
+  and never the bytes. `sensei://issues/<issue>/attachments/<id>` URIs are parsed
+  deterministically, reads are capped at 5 MiB, and a missing file answers `-32602`
+  instead of `-32603`.
+
+- **Project rules.** A rule now declares `target_type`: `issue` (the default, and
+  what every existing rule stays) or `project`. A project rule proposes the
+  project's name, description and **project custom fields**, addressed as
+  `pcf_<id>` so a project field id can never be confused with an issue field id.
+  `Policy` resolves the target from the rule; `Applier` branches on the proposal's
+  own `target_type` and writes through `Project#safe_attributes`, gated on
+  `edit_project`, with the same stale check, audit entry and revert as an issue.
+  Project writes never auto-apply. New migration adds `target_type` to
+  `sensei_rules` and `sensei_proposals`, both defaulted to `issue`.
+- **Project health report** at `GET /projects/:project_id/sensei_report`, in the
+  project menu and as JSON. Open, overdue and stale issues, hours logged and
+  comment activity for a window of 1–90 days, with a model-written summary and a
+  deterministic fallback. New `view_sensei_reports` permission; gated on AI-first
+  mode and metered per user.
+- **Inline completion** on the issue description, mounted inside the issue form
+  rather than on a global hook. Tab accepts, Shift/Ctrl/Alt+Tab are untouched,
+  and the endpoint requires `use_sensei_chat` on a real project and records each
+  call in `sensei_usages`.
+
+- **A rule can be bound to a skill from the form.** `kind` and `skill_key` are
+  permitted and rendered as selects. A bound skill supplies the instruction and
+  its tools; the rule keeps its own field whitelist and target, so a shared skill
+  cannot widen what any one rule may write. The binding is validated only when it
+  is set or changed, so a rule whose skill came from a removed plugin stays
+  editable.
+- **Inline completion on the wiki editor.** Emitted from the head hook scoped to
+  `wiki#edit`, because this Redmine has no callable wiki form hook of its own.
+
 ### Changed
 
 - Skill **test invocation is now declared administrator-only**, which is what the
@@ -158,6 +200,16 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   than the cap — or none — and every row cost a permission check plus an N+1 on
   `issue.project` that `summarize` never reads. The project scope is now applied in
   SQL before the limit, and the cap is a named constant.
+- The project health report used Redmine's generic `authorize` with no permission
+  mapped to `sensei_reports#show`, so **every** request was refused, administrators
+  included. It now has its own `view_sensei_reports` permission.
+- Inline completion had no permission check, no project scope and no metering: any
+  logged-in user could drive the provider with unlimited calls. It now requires
+  `use_sensei_chat` on the project, only runs in AI-first mode, and every call is
+  recorded against `user_daily_call_limit`.
+- Inline completion was mounted on `view_layouts_base_body_bottom` — the hook
+  `redmine_ai_assistant` owns, and the one safety invariant 48 forbids — so its
+  script shipped on every page. It now renders from `view_issues_form_details_bottom`.
 - The Ask panel was gated on `view_sensei_proposals` in addition to its own
   permission, so a role holding `use_sensei_chat` could open the project menu
   entry and then be refused. It now checks exactly the permission declared for

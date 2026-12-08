@@ -66,7 +66,8 @@ class SenseiRulesController < ApplicationController
 
   def rule_params
     permitted = params.require(:sensei_rule).permit(
-      :name, :project_id, :trigger_event, :instruction, :enabled, :auto_apply,
+      :name, :project_id, :trigger_event, :instruction, :enabled, :auto_apply, :target_type,
+      :kind, :skill_key,
       :daily_call_limit, :daily_token_limit, :stale_days, :cooldown_days,
       :allowed_fields => [], :tools => []
     )

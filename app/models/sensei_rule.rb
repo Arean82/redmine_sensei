@@ -24,9 +24,15 @@ class SenseiRule < ActiveRecord::Base
             :numericality => { :only_integer => true, :greater_than => 0 }
   validates :trigger_event, :presence => true, :inclusion => { :in => EVENTS }
   validates :kind, :presence => true, :inclusion => { :in => KINDS }
+  validates :target_type, :presence => true, :inclusion => { :in => RedmineSensei::TARGETS }
+  validate :fields_must_match_target
   validates :version, :numericality => { :only_integer => true, :greater_than => 0 }
   validates :instruction, :presence => true
   validate :must_allow_at_least_one_field
+  # Checked only when the binding is set or changed: a rule whose skill came from a
+  # plugin that has since been removed must still be editable, or an administrator
+  # could not even clear the field.
+  validate :skill_must_exist, :if => lambda { skill_key.present? && (new_record? || skill_key_changed?) }
 
   scope :enabled, -> { where(:enabled => true) }
   # Callers pass :created or :updated, the two things a save can be; the stored
@@ -42,6 +48,16 @@ class SenseiRule < ActiveRecord::Base
 
   def allowed_fields
     parse_list(self[:allowed_fields])
+  end
+
+  def project_target?
+    target_type == 'project'
+  end
+
+  # What this rule writes to: the issue under analysis, or its project. The policy
+  # and the applier both read this rather than guessing from the field names.
+  def target_label
+    project_target? ? 'project' : 'issue'
   end
 
   # Tools this rule's skill may call, as plain names. Empty means the rule runs
@@ -73,6 +89,34 @@ class SenseiRule < ActiveRecord::Base
     skill_key.present?
   end
 
+  # The skill this rule is bound to, or nil. Cached for the life of the instance
+  # because an analysis reads it once per run.
+  def skill
+    return nil unless skill?
+    return @skill if defined?(@skill)
+
+    @skill = RedmineSensei.skill?(skill_key) ? RedmineSensei.skill(skill_key) : nil
+  end
+
+  # A bound skill supplies the instruction; the rule still supplies the field
+  # whitelist, because that is what the reviewer reads before approving. Without a
+  # binding this is the rule's own instruction, exactly as before.
+  def effective_instruction
+    bound = skill
+    return instruction.to_s if bound.nil?
+
+    bound.instruction.presence || instruction.to_s
+  end
+
+  # Tools are the union: the skill declares what it needs, and a rule may add its
+  # own without editing shared code.
+  def effective_tools
+    bound = skill
+    return tools if bound.nil?
+
+    (tools + bound.tools).uniq
+  end
+
   def last_run
     runs.order(:id => :desc).first
   end
@@ -80,8 +124,11 @@ class SenseiRule < ActiveRecord::Base
   # Filters against the fields that can actually be written: the base fields and
   # issue custom fields that still exist. Anything else is discarded, so a stale
   # id in the form cannot resurrect a deleted custom field.
+  # Kept permissive on purpose: the list is filtered to fields that exist for
+  # either target, so switching the target does not silently erase a selection.
+  # `fields_must_match_target` is what rejects a real mismatch, with a message.
   def allowed_fields=(value)
-    list = Array(value).map(&:to_s).select { |field| RedmineSensei.valid_field?(field) }
+    list = Array(value).map(&:to_s).select { |field| RedmineSensei.valid_field_for_any_target?(field) }
     self[:allowed_fields] = list.to_json
   end
 
@@ -112,6 +159,29 @@ class SenseiRule < ActiveRecord::Base
   end
 
   private
+
+  # An issue rule may not carry a project field and a project rule may not carry an
+  # issue field: the applier writes to exactly one target, and a field belonging to
+  # the other one would be dropped by that target's safe_attributes — a proposal
+  # that can never be applied.
+  def fields_must_match_target
+    return if allowed_fields.empty?
+
+    wrong = if project_target?
+              allowed_fields.reject { |field| RedmineSensei.valid_project_field?(field) }
+            else
+              allowed_fields.reject { |field| RedmineSensei.valid_field?(field) }
+            end
+    return if wrong.empty?
+
+    errors.add(:allowed_fields, "cannot write #{wrong.join(', ')} to a #{target_label}")
+  end
+
+  def skill_must_exist
+    return if RedmineSensei.skill?(skill_key)
+
+    errors.add(:skill_key, "does not name a registered skill (#{skill_key})")
+  end
 
   def must_allow_at_least_one_field
     errors.add(:allowed_fields, :blank) if allowed_fields.empty?

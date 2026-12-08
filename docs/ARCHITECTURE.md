@@ -270,6 +270,7 @@ never a review decision.
 | `enabled` | boolean | Default true |
 | `auto_apply` | boolean | Default false |
 | `kind` | string | `field_edit`, `note`, `report` or `classification`; defaults to `field_edit` |
+| `target_type` | string | `issue` (default) or `project`: what the rule writes to. A project rule may only allow `name`, `description` and `pcf_<id>` fields |
 | `skill_key` | string | Optional binding to a registered skill; indexed |
 | `version` | integer | Default 1 |
 | `tools_payload` | text | JSON array of read-only tool names the analysis may call |
@@ -293,6 +294,7 @@ never a review decision.
 | `rejection_reason` | string(32) | `wrong_value`, `bad_wording`, `hallucinated`, `not_needed`, `other`, or `NULL` |
 | `reviewed_by_id`, `applied_by_id`, `reverted_by_id` | integer | Actors |
 | `applied_on`, `reverted_on` | datetime | |
+| `target_type` | string | `issue` or `project`; copied from the rule, so a proposal has exactly one write target |
 | `output_kind` | string | Defaults to `field_edit`; a proposal may carry a note, a report or a classification |
 | `output_payload` | text | JSON for that output |
 
@@ -506,6 +508,23 @@ The gates are layered, not interchangeable. A request to the Ask panel is
 checked against `use_sensei_chat`, then against the mode, then against the
 project module; retrieval is filtered by `Issue.visible` before any vector is
 compared; and every proposal still passes `Policy` before it is stored.
+
+## Two write targets
+
+A rule declares `target_type`. `Policy` resolves the target from the rule, never
+from the field names, and `Applier` branches on the proposal's own `target_type`,
+so the two cannot disagree:
+
+| | Issue target | Project target |
+| --- | --- | --- |
+| Fields | `subject`, `description`, the id fields, `cf_<id>` | `name`, `description`, `pcf_<id>` |
+| Permission | `Issue#editable?` / role rules via `safe_attributes` | `edit_project` |
+| Stale check | Issue attributes versus `baseline` | Project attributes versus `baseline` |
+| Journal | A note is written | None; the audit entry is the record |
+| Auto-apply | Possible, limited to description/priority/assignee | Never |
+
+`pcf_` exists so a project field id can never be mistaken for an issue field id —
+sharing `cf_` would make the same number mean two different columns.
 
 ## Deliberate non-goals
 

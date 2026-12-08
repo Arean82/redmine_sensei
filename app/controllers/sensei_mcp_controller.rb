@@ -10,6 +10,10 @@ require 'json'
 class SenseiMcpController < ApplicationController
   PROTOCOL_VERSION = '2025-06-18'
   MAX_LISTED = 100
+  # Attachment reads are capped: a client asking for a 2 GB file must be told no,
+  # not made to wait while the server base64s it into memory.
+  MAX_RESOURCE_BYTES = 5 * 1024 * 1024
+  MAX_RESOURCES_LISTED = 100
 
   accept_api_auth :handle
   skip_before_action :check_if_login_required
@@ -41,7 +45,7 @@ class SenseiMcpController < ApplicationController
     when 'initialize'
       rpc_result(id,
                  :protocolVersion => PROTOCOL_VERSION,
-                 :capabilities => { :tools => {} },
+                 :capabilities => { :tools => {}, :resources => {} },
                  :serverInfo => { :name => 'redmine_sensei', :version => RedmineSensei::VERSION })
     when 'ping'
       rpc_result(id, {})
@@ -49,6 +53,10 @@ class SenseiMcpController < ApplicationController
       rpc_result(id, :tools => tools)
     when 'tools/call'
       call_tool(id, params['name'].to_s, params['arguments'] || {})
+    when 'resources/list'
+      rpc_result(id, :resources => resources)
+    when 'resources/read'
+      read_resource(id, params)
     else
       rpc_error(id, -32601, "Method not found: #{method}")
     end
@@ -108,6 +116,80 @@ class SenseiMcpController < ApplicationController
   # none — for a user who belongs to only some of the projects, and it cost one
   # `allowed_to?` call per proposal plus the N+1 on `issue.project` that
   # `summarize` never reads.
+  # Attachments of issues the caller may read, as metadata only. The bytes are
+  # deliberately not listed: a client should ask for the one file it needs, and
+  # the visibility check has already happened here, so a filename of a private
+  # issue never appears.
+  def resources
+    rows = Attachment.where(:container_type => 'Issue')
+                     .where(:container_id => Issue.visible(User.current).select(:id))
+                     .order(:id => :asc)
+                     .limit(MAX_RESOURCES_LISTED)
+
+    rows.map do |attachment|
+      { :uri => resource_uri(attachment),
+        :name => attachment.filename.to_s,
+        :description => "#{attachment.filesize.to_i} bytes",
+        :mimeType => mime_type_for(attachment) }
+    end
+  end
+
+  def read_resource(id, params)
+    uri = params['uri'].to_s
+    issue_id, attachment_id = parse_resource_uri(uri)
+    return rpc_error(id, -32602, 'Invalid resource URI') if issue_id.nil?
+
+    issue = Issue.find_by(:id => issue_id)
+    attachment = issue&.attachments&.find_by(:id => attachment_id)
+    return rpc_error(id, -32602, 'Attachment not found') unless issue&.visible?(User.current) && attachment
+    if attachment.filesize.to_i > MAX_RESOURCE_BYTES
+      return rpc_error(id, -32602, "Attachment exceeds #{MAX_RESOURCE_BYTES} byte limit")
+    end
+
+    raw = begin
+      File.binread(attachment.diskfile)
+    rescue SystemCallError => e
+      # The row survived but the file did not: a bad parameter from the client's
+      # point of view, not an internal failure.
+      return rpc_error(id, -32602, "Attachment file is unavailable: #{e.class}")
+    end
+
+    rpc_result(id, :contents => [{
+      :uri => uri,
+      :mimeType => mime_type_for(attachment),
+      :blob => Base64.strict_encode64(raw)
+    }])
+  end
+
+  # sensei://issues/<issue_id>/attachments/<attachment_id>
+  # Split and compared, never matched: no regular expressions.
+  def parse_resource_uri(uri)
+    prefix = 'sensei://issues/'
+    return [nil, nil] unless uri.start_with?(prefix)
+
+    parts = uri.delete_prefix(prefix).split('/')
+    return [nil, nil] unless parts.size == 3 && parts[1] == 'attachments'
+    return [nil, nil] unless integer_text?(parts[0]) && integer_text?(parts[2])
+
+    [parts[0].to_i, parts[2].to_i]
+  end
+
+  def integer_text?(text)
+    value = text.to_s
+    return false if value.empty?
+    return false if value.length > 9
+
+    value.each_char.all? { |char| char >= '0' && char <= '9' }
+  end
+
+  def resource_uri(attachment)
+    "sensei://issues/#{attachment.container_id}/attachments/#{attachment.id}"
+  end
+
+  def mime_type_for(attachment)
+    attachment.content_type.to_s.empty? ? 'application/octet-stream' : attachment.content_type
+  end
+
   def list_proposals(arguments)
     status = arguments['status'].to_s
     allowed = Project.allowed_to_condition(User.current, :view_sensei_proposals)
@@ -169,7 +251,7 @@ class SenseiMcpController < ApplicationController
 
   def summarize(proposal)
     { :id => proposal.id, :issue_id => proposal.issue_id, :project_id => proposal.project_id,
-      :status => proposal.status, :changes => proposal.changes, :rationale => proposal.rationale,
+      :target_type => proposal.target_type, :status => proposal.status, :changes => proposal.changes, :rationale => proposal.rationale,
       :rule => proposal.rule&.name, :rejection_reason => proposal.rejection_reason,
       :created_at => proposal.created_at }
   end

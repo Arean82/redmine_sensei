@@ -155,15 +155,24 @@ tools are opt-in per rule.
 
 ## How a rule relates to a skill
 
-A rule carries a `kind` and an optional `skill_key`, and the skills screen counts
-the rules bound to each skill. The analysis itself is still driven by the rule:
+A rule carries a `kind` and an optional `skill_key`, both editable on the rule
+form, and the skills screen counts the rules bound to each skill.
 
-- the instruction sent to the model is the **rule's** `instruction`;
-- the tools the loop may call are the **rule's** `tools_payload`;
-- `Policy` filters against the **rule's** `allowed_fields`.
+| What | Comes from |
+| --- | --- |
+| The instruction sent to the model | The **skill**, when one is bound; otherwise the rule's own `instruction` |
+| The tools the loop may call | The union of the rule's tools and the bound skill's tools |
+| The fields that may change | Always the **rule's** `allowed_fields` |
+| The target (issue or project) | Always the rule |
 
-That is deliberate: a rule is the object a reviewer reads before approving, and
-one place has to be the source of truth for what an analysis may do. Binding a
-rule to a skill is bookkeeping today — the Skills screen uses it to answer "which
-rules use this?" and test invoke uses the skill's instruction against the rule's
-whitelist.
+So a skill supplies the reusable half — what the capability is and what it needs to
+read — and the rule supplies the boundary a reviewer reads before approving. That
+split is what stops a shared skill from widening what any one rule may write.
+
+Binding is validated at save time and only when the binding itself is set or
+changed: a rule whose skill came from a plugin that has since been removed stays
+editable, speaks with its own instruction and cannot be locked out of the form.
+
+`kind` is declarative today: it is validated and shown, and it records what the
+rule produces, but the pipeline routes on the allowed fields rather than on the
+kind. The one place it matters is documentation and the skills screen.

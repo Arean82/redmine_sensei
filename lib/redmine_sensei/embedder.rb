@@ -123,8 +123,11 @@ module RedmineSensei
     end
 
     def api_key_present?
-      ENV[RedmineSensei::API_KEY_ENV].to_s.strip.length.positive? ||
-        @settings['api_key'].to_s.strip.length.positive?
+      return true if ENV[RedmineSensei::API_KEY_ENV].to_s.strip.length.positive?
+
+      # Decrypted, so a stale ciphertext from a rotated secret_key_base does not
+      # read as "configured" and then fail every call with a 401.
+      RedmineSensei.decrypt_api_key(@settings['api_key'].to_s.strip).length.positive?
     end
   end
 end

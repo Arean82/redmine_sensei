@@ -190,6 +190,8 @@ component, data-model and failure-mode reference:
 | Skills | Code-registered or database-defined capabilities, each bound to a rule through `skill_key` |
 | Tools | Six read-only built-in tools, bounded by `max_tool_calls` and `tool_timeout`, every read through `Issue.visible` |
 | Per-project skills | `sensei_skill_projects` decides which skills a project may use; no row means not enabled |
+| Inline completion | Tab-to-accept continuation on the issue description **and the wiki editor**, gated on `use_sensei_chat`, metered per user |
+| Health report | *Project health* in the project menu: open, overdue, stale, hours and comments, with a model-written summary and a deterministic fallback |
 | Test invoke | Run a skill against one issue from the admin screen without creating a proposal |
 | Per-user quota | `user_daily_call_limit` counts questions per person per day in `sensei_usages` |
 
@@ -221,7 +223,7 @@ component, data-model and failure-mode reference:
 | Capability | Detail |
 | --- | --- |
 | REST API | Proposals: list, show, approve, reject, revert, bulk; analysis trigger; model list; retrieval search; Ask panel (AI-first only) |
-| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` (off by default) |
+| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` and attachment `resources/list` / `resources/read` (off by default) |
 | Context providers | Other plugins can append prompt context via `RedmineSensei.register_context_provider` |
 | Provider key | Database setting or `REDMINE_SENSEI_API_KEY`, the environment taking precedence |
 
@@ -308,7 +310,7 @@ Production is unaffected either way — it does not load `listen`.
 | Enable Sensei | off | Master switch; nothing is analysed while off |
 | Mode | default | `default` = automation only; `ai_first` also opens the Ask panel and the retrieval search |
 | API endpoint | — | Base URL (`https://api.example.com/v1`) or the full `/chat/completions` URL |
-| API key | — | Sent as `Authorization: Bearer …`; `REDMINE_SENSEI_API_KEY` wins when set |
+| API key | — | Sent as `Authorization: Bearer …`; stored encrypted when saved here; `REDMINE_SENSEI_API_KEY` wins when set |
 | Model | — | Provider's model id. **Detect models** fills suggestions; typing always works |
 | Temperature | 0.2 | Clamped to 0.0–2.0; invalid values fall back |
 | Request timeout | 60 s | Per provider call; invalid values fall back |
@@ -355,9 +357,10 @@ REDMINE_SENSEI_API_KEY=sk-...   # set it for the web process and the worker
 | Auto-apply | Honoured only when every change is limited to description, priority or assignee |
 | Budget | Optional per-rule daily call and token limits (0 defers to the plugin setting) |
 | Scheduling | `stale_days` and `cooldown_days`, used by the scheduled trigger |
-| Kind | `field_edit`, `note`, `report` or `classification`; describes the output the rule produces |
-| Skill | Optional `skill_key` binding the rule to a registered skill; its instruction and tools then apply |
+| Kind | `field_edit`, `note`, `report` or `classification`, set on the form; describes the output the rule produces |
+| Skill | Optional binding to a registered skill, chosen on the form: the skill supplies the instruction and its tools, the rule keeps its own field whitelist |
 | Tools | Read-only tools the analysis may call, from the registry described in [docs/SKILLS.md](docs/SKILLS.md) |
+| Target | `The issue` (default) or `Its project`: a project rule proposes project name, description and project custom fields (`pcf_<id>`), and always waits for a reviewer |
 | Enabled | Disabled rules are never matched |
 
 The rules page shows pending counts, last run status, and rejection reasons for
@@ -378,7 +381,8 @@ grant permissions to roles (*Administration → Roles and permissions*):
 | `view_sensei_proposals` | Project | See proposals on the issue page, in the list and over the API |
 | `review_sensei_proposals` | Project | Approve, reject, revert, bulk actions, MCP approve/reject |
 | `run_sensei_analysis` | Project | *Analyze now* and the API analysis trigger |
-| `use_sensei_chat` | Project | The Ask panel and its stream — separate from review, so a project can allow automation without letting anyone talk to the assistant. Skill test invocation stays administrator-only |
+| `use_sensei_chat` | Project | The Ask panel, its stream and inline completion — separate from review, so a project can allow automation without letting anyone talk to the assistant. Skill test invocation stays administrator-only |
+| `view_sensei_reports` | Project | The project health report |
 | Rule management | Global | Administrators only: a rule decides which fields any project's issues may change |
 
 The cross-project proposal list is administrator-only, because Redmine's
@@ -467,6 +471,8 @@ GET  /projects/:project_id/sensei_search.json?q=...      # AI-first only
 GET  /projects/:project_id/sensei_chat.json              # AI-first only
 POST /projects/:project_id/sensei_chat.json
 POST /projects/:project_id/sensei_chat/stream            # SSE, AI-first only
+GET  /projects/:project_id/sensei_report.json?days=7     # AI-first only
+POST /sensei_completions                                 # AI-first only
 ```
 
 The two AI-first endpoints answer `403` while the plugin is in `default` mode,
@@ -572,6 +578,16 @@ fallback), pruner, dispatcher, scheduler sweep, MCP tools, locale integrity, the
 tool registry and loop, the skill registry and per-project gate, retrieval,
 the Ask panel including its answer stream and the text extractor behind it, the
 eight AI-first safety invariants, and every HTML and JSON controller.
+
+### Running the suite in isolation
+
+`REDMINE_PLUGINS_DIRECTORY` changes which plugins Redmine registers, but Rails
+still autoloads `plugins/*/app/overrides/**` from the real `plugins/` directory,
+and `redmine_base_deface` globs that path itself. An isolated run can therefore
+carry another plugin's Deface override while its views are missing, which turns
+the decorated page into a 404 — `additionals`'s `wiki/edit` override is the known
+case. Run against the full plugin directory when you need the whole set; see
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ### Running the suite on a machine that is not CI
 

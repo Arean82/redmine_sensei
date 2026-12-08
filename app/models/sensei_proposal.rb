@@ -23,6 +23,7 @@ class SenseiProposal < ActiveRecord::Base
   validates :status, :inclusion => { :in => STATUSES }
   validates :rejection_reason, :inclusion => { :in => REJECTION_REASONS }, :allow_nil => true
   validates :output_kind, :presence => true, :inclusion => { :in => OUTPUT_KINDS }
+  validates :target_type, :presence => true, :inclusion => { :in => RedmineSensei::TARGETS }
 
   scope :rejected_since, ->(time) { where(:status => 'rejected').where('created_at >= ?', time) }
 
@@ -86,6 +87,12 @@ class SenseiProposal < ActiveRecord::Base
 
   def similar=(value)
     self[:similar_payload] = value.to_a.to_json
+  end
+
+  # A project proposal has no issue to write to; `issue_id` is the issue that
+  # triggered the analysis, kept so the reviewer can see where it came from.
+  def project_target?
+    target_type == 'project'
   end
 
   def pending?

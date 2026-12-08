@@ -21,6 +21,21 @@ module RedmineSensei
   # that exists, so a typo is dropped instead of becoming an unreachable field.
   CUSTOM_FIELD_PREFIX = 'cf_'
 
+  # Project custom fields get their own prefix. Sharing cf_ would make a field name
+  # ambiguous — the same number identifies an issue field and a project field — and
+  # Policy would validate one against the other.
+  PROJECT_CUSTOM_FIELD_PREFIX = 'pcf_'
+
+  # Project columns a rule may propose. Deliberately short: the rest of a project
+  # (identifier, parent, status, sharing) changes meaning for everything below it,
+  # which is not something a model should suggest from a single issue.
+  PROJECT_FIELDS = %w[name description].freeze
+
+  # What a rule writes to. A project rule cannot touch issues and the reverse, so
+  # one proposal has exactly one write target.
+  TARGETS = %w[issue project].freeze
+  DEFAULT_TARGET = 'issue'
+
   # Every setting the plugin reads, with the value used when it is missing.
   # Merged into what Redmine returns, so an installation upgraded from an older
   # version never sees a nil for a setting that did not exist yet.
@@ -73,6 +88,10 @@ module RedmineSensei
   # Lets an operator keep the key out of the database entirely.
   API_KEY_ENV = 'REDMINE_SENSEI_API_KEY'
 
+  # Marks a stored key as ciphertext. The prefix is what makes the readers
+  # idempotent: a value that already starts with it is never encrypted twice.
+  ENCRYPTED_PREFIX = 'enc:'
+
   class << self
     def settings
       DEFAULT_SETTINGS.merge(stored_settings)
@@ -101,6 +120,50 @@ module RedmineSensei
       Integer(field.to_s.delete_prefix(CUSTOM_FIELD_PREFIX), 10)
     rescue ArgumentError, TypeError
       nil
+    end
+
+    def project_custom_field_field?(field)
+      field.to_s.start_with?(PROJECT_CUSTOM_FIELD_PREFIX)
+    end
+
+    def project_custom_field_id(field)
+      return nil unless project_custom_field_field?(field)
+
+      Integer(field.to_s.delete_prefix(PROJECT_CUSTOM_FIELD_PREFIX), 10)
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    def project_custom_field_for(field)
+      id = project_custom_field_id(field)
+      return nil if id.nil?
+
+      ProjectCustomField.find_by(:id => id)
+    end
+
+    # A project column, or a project custom field that exists.
+    def valid_project_field?(field, custom_field_ids: nil)
+      name = field.to_s
+      return PROJECT_FIELDS.include?(name) unless project_custom_field_field?(name)
+
+      ids = custom_field_ids || ProjectCustomField.pluck(:id)
+      ids.include?(project_custom_field_id(name))
+    end
+
+    # Valid for either target. Used when reading a stored list, because the target
+    # may not have been set when the list was written; the rule validation is what
+    # rejects a mismatch.
+    def valid_field_for_any_target?(field)
+      valid_field?(field) || valid_project_field?(field)
+    end
+
+    def project_field_choices
+      PROJECT_FIELDS + ProjectCustomField.order(:id).map { |field| "#{PROJECT_CUSTOM_FIELD_PREFIX}#{field.id}" }
+    end
+
+    # The choices a rule form offers, which depend on what the rule writes to.
+    def allowed_field_choices_for(target = DEFAULT_TARGET)
+      target.to_s == 'project' ? project_field_choices : allowed_field_choices
     end
 
     def custom_field_for(field)
@@ -358,7 +421,36 @@ module RedmineSensei
       from_env = ENV[API_KEY_ENV].to_s.strip
       return from_env if from_env.present?
 
-      settings['api_key'].to_s.strip
+      decrypt_api_key(settings['api_key'].to_s.strip)
+    end
+
+    # Encryption covers one threat: the settings table is copied by database
+    # dumps and backups. It does not protect the running server, which holds the
+    # key material, so REDMINE_SENSEI_API_KEY remains the stronger option.
+    def encrypt_api_key(plain)
+      return '' if plain.to_s.strip.empty?
+      return plain if encrypted_api_key?(plain)
+
+      "#{ENCRYPTED_PREFIX}#{api_key_encryptor.encrypt_and_sign(plain.to_s.strip)}"
+    rescue StandardError
+      plain.to_s.strip
+    end
+
+    def decrypt_api_key(value)
+      return value unless encrypted_api_key?(value)
+
+      api_key_encryptor.decrypt_and_verify(value.delete_prefix(ENCRYPTED_PREFIX))
+    rescue StandardError
+      ''
+    end
+
+    def encrypted_api_key?(value)
+      value.to_s.start_with?(ENCRYPTED_PREFIX)
+    end
+
+    def api_key_encryptor
+      key = ActiveSupport::KeyGenerator.new(Rails.application.secret_key_base).generate_key('redmine_sensei_api_key', 32)
+      ActiveSupport::MessageEncryptor.new(key)
     end
 
     # Each reader takes the settings hash it should read, so a caller holding a

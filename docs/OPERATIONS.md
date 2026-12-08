@@ -159,6 +159,8 @@ Both the page and the endpoint are AI-first only; in `default` mode they answer
 | The Ask panel answers 403 | Mode is `default`, or the role lacks `use_sensei_chat`. |
 | Search returns nothing | No index was built (`rake redmine_sensei:index`), the query is shorter than two characters, or no embedding model is configured. |
 | Test invoke says the skill is not enabled | Enable the skill for that project from the skills screen: a new skill starts in no project. |
+| A wiki page answers **404** but everything else works | Look in the log for `Missing partial hooks/_view_wiki_form_bottom`. That is a Deface override from the `additionals` plugin: it inserts a partial into `wiki/edit`, and Redmine turns `MissingTemplate` into a 404 for the whole page. It fires when the override is loaded but the plugin's views are not — typically an isolated test setup, or after a Redmine upgrade changes the `wiki/edit` template digest. Both halves are `additionals`'s, not Sensei's. |
+| Wiki editor renders but shows no completion hint | Needs **Enabled**, AI-first mode, and **Use Sensei chat** on the project. The hint only appears after a short pause once the page is over 15 characters. |
 | Answers stopped mid-day | The per-user daily question limit is reached (`user_daily_call_limit`). |
 
 ## MCP endpoint
@@ -169,6 +171,27 @@ Off by default. Enabling **MCP endpoint** in the plugin settings exposes
 authenticates with Redmine API keys and enforces the same project permissions as
 the UI, including `review_sensei_proposals` for approve and reject. Disable it
 again if no MCP client is in use: it is another network surface.
+
+## Running the suite in isolation
+
+`REDMINE_PLUGINS_DIRECTORY` controls which plugins Redmine **registers**, but it
+does not stop Rails from autoloading `plugins/*/app/overrides/**/*.rb` from the
+real `plugins/` directory, and `redmine_base_deface` globs that same path
+explicitly:
+
+```ruby
+# plugins/redmine_base_deface/lib/redmine_base_deface/overrides_loader.rb
+Dir.glob("#{plugins_dir}/*/app/overrides/**/*.rb").each { |path| load path }
+```
+
+So an isolated run can end up with another plugin's Deface override registered
+while that plugin's views are absent — and any override pointing at a partial then
+404s the page it decorates. `wiki#edit` is the known case: `additionals` inserts
+`hooks/view_wiki_form_bottom`, which resolves normally when `additionals` is
+registered, and fails when it is not.
+
+Nothing here affects a normal installation. If you need to test against the full
+plugin set, run with the default plugin directory instead of an isolated one.
 
 ## Translations
 

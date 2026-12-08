@@ -21,26 +21,63 @@
       <em class="info"><%= l(:label_sensei_trigger_event_info) %></em>
     </p>
 
+    <p>
+      <%= f.select :kind,
+                   SenseiRule::KINDS.map { |kind| [l("sensei.kind.#{kind}"), kind] },
+                   :selected => rule.kind.presence || SenseiRule::DEFAULT_KIND %>
+      <em class="info"><%= l(:label_sensei_kind_info) %></em>
+    </p>
+
+    <p>
+      <label for="sensei_rule_skill_key"><%= l(:label_sensei_skill) %></label>
+      <%= select_tag 'sensei_rule[skill_key]',
+                     options_for_select([[l(:label_sensei_no_skill), '']] +
+                                        RedmineSensei.registered_skills.values.sort_by(&:key)
+                                                       .map { |skill| [skill.label, skill.key] },
+                                        rule.skill_key),
+                     :id => 'sensei_rule_skill_key' %>
+      <em class="info"><%= l(:label_sensei_rule_skill_info) %></em>
+    </p>
+
+    <p>
+      <%= f.select :target_type,
+                   RedmineSensei::TARGETS.map { |target| [l("sensei.target.#{target}"), target] },
+                   :selected => rule.target_type.presence || RedmineSensei::DEFAULT_TARGET %>
+      <em class="info"><%= l(:label_sensei_target_info) %></em>
+    </p>
+
     <hr>
 
     <p>
       <label><%= l(:label_sensei_allowed_fields) %></label>
-      <% RedmineSensei::FIELDS.each do |field| %>
-        <label class="floating" for="sensei_rule_allowed_fields_<%= field %>">
-          <%= check_box_tag 'sensei_rule[allowed_fields][]', field,
-                            rule.allowed_fields.include?(field), :id => "sensei_rule_allowed_fields_#{field}" %>
-          <%= l("sensei.field.#{field}") %>
-        </label>
+      <% issue_target = rule.target_label == 'issue' %>
+      <% if issue_target %>
+        <% RedmineSensei::FIELDS.each do |field| %>
+          <label class="floating" for="sensei_rule_allowed_fields_<%= field %>">
+            <%= check_box_tag 'sensei_rule[allowed_fields][]', field,
+                              rule.allowed_fields.include?(field), :id => "sensei_rule_allowed_fields_#{field}" %>
+            <%= l("sensei.field.#{field}") %>
+          </label>
+        <% end %>
+      <% else %>
+        <% RedmineSensei::PROJECT_FIELDS.each do |field| %>
+          <label class="floating" for="sensei_rule_allowed_fields_<%= field %>">
+            <%= check_box_tag 'sensei_rule[allowed_fields][]', field,
+                              rule.allowed_fields.include?(field), :id => "sensei_rule_allowed_fields_#{field}" %>
+            <%= l("sensei.project_field.#{field}") %>
+          </label>
+        <% end %>
       <% end %>
       <em class="info"><%= l(:label_sensei_allowed_fields_info) %></em>
     </p>
 
-    <% custom_fields = IssueCustomField.order(:id).to_a %>
+    <% custom_fields = rule.target_label == 'project' ? ProjectCustomField.order(:id).to_a : IssueCustomField.order(:id).to_a %>
     <% if custom_fields.any? %>
       <p>
         <label><%= l(:label_sensei_allowed_custom_fields) %></label>
         <% custom_fields.each do |custom_field| %>
-          <% name = "#{RedmineSensei::CUSTOM_FIELD_PREFIX}#{custom_field.id}" %>
+          <% prefix = rule.target_label == 'project' ? RedmineSensei::PROJECT_CUSTOM_FIELD_PREFIX : RedmineSensei::CUSTOM_FIELD_PREFIX %>
+          <% name = "#{prefix}#{custom_field.id}" %>
           <label class="floating" for="sensei_rule_allowed_fields_<%= name %>">
             <%= check_box_tag 'sensei_rule[allowed_fields][]', name,
                               rule.allowed_fields.include?(name), :id => "sensei_rule_allowed_fields_#{name}" %>

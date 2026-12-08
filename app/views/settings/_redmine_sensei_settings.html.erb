@@ -30,7 +30,7 @@
 
   <p>
     <label for="settings_api_key"><%= l(:label_sensei_api_key) %></label>
-    <%= password_field_tag 'settings[api_key]', settings['api_key'], :size => 50 %>
+    <%= password_field_tag 'settings[api_key]', RedmineSensei.decrypt_api_key(settings['api_key'].to_s), :size => 50 %>
     <em class="info"><%= l(:label_sensei_api_key_info) %></em>
   </p>
 

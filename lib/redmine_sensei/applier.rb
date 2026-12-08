@@ -29,6 +29,7 @@ module RedmineSensei
         raise DryRunError, 'dry run is enabled: nothing is written to an issue'
       end
       raise Error, 'only a pending proposal can be applied' unless proposal.pending?
+      return apply_to_project! if proposal.project_target?
 
       issue = load_issue
       ensure_editable(issue)
@@ -68,6 +69,7 @@ module RedmineSensei
 
     def revert!
       raise Error, 'only an applied proposal can be reverted' unless proposal.applied?
+      return revert_project! if proposal.project_target?
 
       issue = load_issue
       ensure_editable(issue)
@@ -100,6 +102,139 @@ module RedmineSensei
     end
 
     private
+
+    def load_project
+      project = Project.find_by(:id => proposal.project_id)
+      raise Error, "project #{proposal.project_id} no longer exists" if project.nil?
+
+      project
+    end
+
+    # A project has no journal, so the note is not written anywhere: the audit
+    # entry is the record of the change, exactly as it is for an issue.
+    def apply_to_project!
+      project = load_project
+      ensure_project_editable(project)
+      changes = proposal.changes
+      raise ApplyError, 'proposal has no changes' if changes.empty?
+
+      assert_project_unchanged(project, proposal.baseline.slice(*changes.keys), 'proposed')
+      before = project_snapshot(project, changes.keys)
+
+      RedmineSensei.without_dispatch do
+        as_user do
+          project.safe_attributes = project_attributes_for(changes)
+          assert_project_accepted(project, changes.keys)
+          raise ApplyError, project.errors.full_messages.join(', ') unless project.save
+        end
+      end
+
+      after = project_snapshot(project, changes.keys)
+      proposal.update!(
+        :status => 'applied',
+        :applied_by_id => user.id,
+        :applied_on => Time.current,
+        :applied_payload => after.to_json
+      )
+      SenseiAuditEntry.record(:applied, :proposal => proposal, :user => user,
+                                         :details => { :before => before, :after => after,
+                                                       :target => 'project' })
+      Rails.logger.info(
+        "redmine_sensei: proposal #{proposal.id} applied to project #{project.id} by #{user.login} " \
+        "(#{after.keys.join(', ')})"
+      )
+      proposal
+    end
+
+    def revert_project!
+      project = load_project
+      ensure_project_editable(project)
+      applied = proposal.applied_changes
+      fields = applied.keys
+      raise ApplyError, 'nothing recorded to revert' if fields.empty?
+
+      assert_project_unchanged(project, applied, 'applied')
+
+      RedmineSensei.without_dispatch do
+        as_user do
+          project.safe_attributes = project_attributes_for(proposal.baseline.slice(*fields))
+          assert_project_accepted(project, fields)
+          raise ApplyError, project.errors.full_messages.join(', ') unless project.save
+        end
+      end
+
+      proposal.update!(:status => 'reverted', :reverted_by_id => user.id,
+                       :reverted_on => Time.current)
+      SenseiAuditEntry.record(:reverted, :proposal => proposal, :user => user,
+                                          :details => { :restored => proposal.baseline.slice(*fields),
+                                                        :target => 'project' })
+      Rails.logger.info("redmine_sensei: proposal #{proposal.id} reverted on project #{project.id} by #{user.login}")
+      proposal
+    end
+
+    def ensure_project_editable(project)
+      return if user.admin?
+      return if user.allowed_to?(:edit_project, project)
+
+      raise ApplyError, "#{user.login} is not allowed to edit project ##{project.id}"
+    end
+
+    def assert_project_unchanged(project, expected, label)
+      current = project_snapshot(project, expected.keys)
+      moved = expected.keys.select do |field|
+        RedmineSensei.comparable_value(current[field]) != RedmineSensei.comparable_value(expected[field])
+      end
+      return if moved.empty?
+
+      proposal.touch_stale!
+      SenseiAuditEntry.record(:stale, :proposal => proposal,
+                                       :details => { :fields => moved, :checked => label,
+                                                     :target => 'project' })
+      raise StaleError, "project changed since the proposal was #{label}: #{moved.join(', ')}"
+    end
+
+    # Project custom fields travel in the same bucket as issue ones; the prefix is
+    # what tells the two apart here.
+    def project_attributes_for(fields)
+      attributes = {}
+      custom_values = {}
+
+      fields.each do |field, value|
+        id = RedmineSensei.project_custom_field_id(field)
+        if id.nil?
+          attributes[field] = value
+        else
+          custom_values[id.to_s] = value
+        end
+      end
+
+      attributes['custom_field_values'] = custom_values if custom_values.any?
+      attributes
+    end
+
+    # safe_attributes silently drops what the writer may not set, which would
+    # write a subset without telling anyone. Fail instead.
+    def assert_project_accepted(project, fields)
+      editable_ids = project.editable_custom_field_values(user).map { |value| value.custom_field_id.to_s }
+      dropped = fields.reject do |field|
+        id = RedmineSensei.project_custom_field_id(field)
+        if id.nil?
+          project.attribute_changed?(field)
+        else
+          editable_ids.include?(id.to_s)
+        end
+      end
+      return if dropped.empty?
+
+      raise ApplyError, "not permitted on this project: #{dropped.join(', ')}"
+    end
+
+    def project_snapshot(project, fields)
+      fields.each_with_object({}) do |field, memo|
+        id = RedmineSensei.project_custom_field_id(field)
+        memo[field] = id.nil? ? project.read_attribute(field) : project.custom_field_value(id)
+      end
+    end
 
     def load_issue
       issue = Issue.find_by(:id => proposal.issue_id)

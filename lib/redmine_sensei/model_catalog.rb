@@ -161,7 +161,7 @@ module RedmineSensei
       from_env = ENV[RedmineSensei::API_KEY_ENV].to_s.strip
       return from_env if from_env.present?
 
-      @settings['api_key'].to_s.strip
+      RedmineSensei.decrypt_api_key(@settings['api_key'].to_s.strip)
     end
 
     def timeout

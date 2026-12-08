@@ -34,6 +34,8 @@ means. It does not explain the internals — for those, read
 20. [The Ask panel](#20-the-ask-panel)
 21. [Skills](#21-skills)
 22. [Retrieval search](#22-retrieval-search)
+23. [Inline completion](#23-inline-completion)
+24. [Project health report](#24-project-health-report)
 
 ---
 
@@ -237,6 +239,9 @@ fields the model may touch, and what it may spend.
 | Name | Shown in proposals, runs and the audit trail. |
 | Project | Empty means every project with the module enabled. |
 | Trigger event | `Issue created` — on the first save. `Issue updated` — when one of the six addressable fields changes (subject, description, priority, assignee, tracker, status); a comment alone does not trigger. `Issue scheduled` — never by a save; picked up by the sweep (§10). |
+| Kind | What the rule produces: a field edit, a note, a report or a classification. |
+| Skill | Optional. A bound skill supplies the instruction and its tools; this rule still decides which fields may change and what it writes to (§21). |
+| Target | *The issue* (default) or *Its project*. A project rule proposes the project's name, description and project custom fields, always with review. |
 | Fields the AI may change | The whitelist. Anything the model returns outside it is dropped and recorded, never written. |
 | Custom fields | Any issue custom field, offered as `cf_<id>`. See §12. |
 | Stale days | `Issue scheduled` only: how long an issue must have been untouched to be swept. |
@@ -471,7 +476,8 @@ Granted per role, per project, at **Administration → Roles and permissions**.
 | View Sensei proposals | Read proposals, changes and audit trail | Project module |
 | Review Sensei proposals | Approve, reject, revert | Project module |
 | Run Sensei analysis | Analyze now on an issue | Project module |
-| Use Sensei chat | The Ask panel, including its live answer stream | Project module |
+| Use Sensei chat | The Ask panel, its live answer stream, and inline completion of the issue description | Project module |
+| View Sensei reports | The project health report | Project module |
 | Plugin administration | Settings, rules, budgets, prune, MCP switch | Redmine admin only |
 
 Two rules worth knowing:
@@ -643,3 +649,38 @@ issue cannot surface — not even as a score.
 
 Re-run `redmine_sensei:index` after a bulk import. It costs one embedding call
 per record, which is why it is a command and not a callback.
+
+## 23. Inline completion
+
+While you type an issue description in AI-first mode, Sensei may offer a
+continuation after a short pause. It appears under the field; press **Tab** to
+accept it, or keep typing to ignore it.
+
+- It needs **Use Sensei chat** on the project, and the plugin must be in AI-first
+  mode. Otherwise nothing is offered and nothing is sent.
+- Tab is only intercepted while a suggestion is on screen; Shift+Tab, Ctrl+Tab and
+  Alt+Tab always move focus normally.
+- It counts against the same per-user daily limit as a question, so a long
+  afternoon of editing can exhaust the limit.
+- This is the only feature that sends text you have not saved yet. If that matters
+  for a project, leave it in Default mode or do not grant **Use Sensei chat**.
+- The wiki editor is covered too: it is the same endpoint and the same gating, and
+  Tab behaves identically.
+
+## 24. Project health report
+
+**Project health** in the project menu. It shows, for a window of days you choose:
+
+| Figure | Meaning |
+| --- | --- |
+| Open issues | Issues whose status is open, by your installation's own definition |
+| Overdue | Open issues whose due date has passed |
+| Stale | Open issues with no change in 14 days |
+| Hours logged | Time entries on the project inside the window |
+| Comments | Non-empty journal notes on the project's issues inside the window |
+
+The summary above the table can be written by the model. If no provider is
+configured, or your daily limit is reached, the page still shows a plain sentence
+built from the same numbers — the figures are never written by the model.
+
+It needs **View Sensei reports** on the project and AI-first mode.

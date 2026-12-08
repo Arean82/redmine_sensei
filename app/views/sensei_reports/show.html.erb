@@ -1,0 +1,34 @@
+<h2><%= l(:label_sensei_report) %> — <%= @project.name %></h2>
+
+<div class="contextual">
+  <%= link_to l(:label_sensei_chat), project_sensei_chat_path(@project) %>
+  <%= link_to l(:label_sensei_proposals), project_sensei_proposals_path(@project) %>
+</div>
+
+<p class="nodata"><%= l(:label_sensei_report_intro) %></p>
+
+<div class="box">
+  <p><strong><%= l(:label_sensei_report_summary, :days => @report[:metrics][:days]) %></strong></p>
+  <%= simple_format(h(@report[:summary])) %>
+</div>
+
+<table class="list">
+  <thead>
+    <tr>
+      <th><%= l(:label_sensei_report_open) %></th>
+      <th><%= l(:label_sensei_report_overdue) %></th>
+      <th><%= l(:label_sensei_report_stale) %></th>
+      <th><%= l(:label_sensei_report_hours) %></th>
+      <th><%= l(:label_sensei_report_comments) %></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><%= @report[:metrics][:open_issues] %></td>
+      <td><%= @report[:metrics][:overdue_issues] %></td>
+      <td><%= @report[:metrics][:stale_issues] %></td>
+      <td><%= @report[:metrics][:hours_logged] %></td>
+      <td><%= @report[:metrics][:comments_count] %></td>
+    </tr>
+  </tbody>
+</table>

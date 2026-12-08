@@ -36,11 +36,12 @@ class SenseiMcpTest < Redmine::IntegrationTest
     User.find(1).api_key
   end
 
-  def rpc(method, params = {}, id = 1)
+  def rpc(method, params = {}, id = 1, as: nil)
+    key = as ? as.api_key : api_key
     post '/sensei_mcp',
          :params => { :jsonrpc => '2.0', :id => id, :method => method, :params => params }.to_json,
          :headers => { 'CONTENT_TYPE' => 'application/json',
-                       'X-Redmine-API-Key' => api_key }
+                       'X-Redmine-API-Key' => key }
 
     @response.body.empty? ? {} : JSON.parse(@response.body)
   end
@@ -161,6 +162,72 @@ class SenseiMcpTest < Redmine::IntegrationTest
       payload = tool_payload(call_tool('list_proposals'))
       assert_operator payload['proposals'].size, :<=, 1
     end
+  end
+
+
+  def test_initialize_advertises_resources
+    assert rpc('initialize')['result']['capabilities'].key?('resources')
+  end
+
+  # Discovery was the missing half: read worked, list answered [].
+  def test_resources_list_returns_metadata_for_visible_attachments
+    payload = rpc('resources/list')['result']['resources']
+    ids = payload.map { |row| row['uri'] }
+
+    assert payload.any?, 'a visible attachment must be discoverable'
+    assert payload.all? { |row| row['uri'].start_with?('sensei://issues/') }
+    assert payload.all? { |row| row['name'].present? && row['mimeType'].present? }
+    assert payload.all? { |row| row['description'].present? }, 'size is shown as metadata'
+    refute payload.any? { |row| row.key?('blob') }, 'listing must not carry file bytes'
+    assert_equal ids.uniq, ids
+  end
+
+  # dlopper is a member of project 1 only, and issue 14 (project 3) is private and
+  # written by somebody else, so its attachments must not be mentioned at all.
+  def test_resources_list_omits_attachments_on_an_invisible_issue
+    hidden = Attachment.where(:container_type => 'Issue').joins("INNER JOIN issues ON issues.id = attachments.container_id").where(:issues => { :project_id => 3 }).first
+    skip 'no project 3 attachment fixture' if hidden.nil?
+
+    member = User.find(3)
+    visible = rpc('resources/list', {}, 1, :as => member)['result']['resources'].map { |row| row['uri'] }
+    everything = rpc('resources/list')['result']['resources'].map { |row| row['uri'] }
+
+    assert_includes everything, "sensei://issues/#{hidden.container_id}/attachments/#{hidden.id}",
+                    'an administrator sees it, so the fixture is valid'
+    refute_includes visible, "sensei://issues/#{hidden.container_id}/attachments/#{hidden.id}",
+                    'a non-member must not learn the file exists'
+  end
+
+  def test_resources_read_refuses_an_invisible_attachment
+    hidden = Attachment.where(:container_type => 'Issue').joins("INNER JOIN issues ON issues.id = attachments.container_id").where(:issues => { :project_id => 3 }).first
+    skip 'no project 3 attachment fixture' if hidden.nil?
+
+    error = rpc('resources/read', { :uri => "sensei://issues/#{hidden.container_id}/attachments/#{hidden.id}" },
+                1, :as => User.find(3))['error']
+
+    assert_equal(-32602, error['code'])
+    assert_equal 'Attachment not found', error['message']
+  end
+
+  def test_resources_read_refuses_a_malformed_uri
+    %w[sensei://issues/1/attachments sensei://issues/abc/attachments/1
+       sensei://issues/1/notes/1 http://example.com/x].each do |uri|
+      error = rpc('resources/read', { :uri => uri })['error']
+
+      assert_equal(-32602, error['code'], "expected -32602 for #{uri.inspect}")
+    end
+  end
+
+  # A row whose file is gone used to escape as -32603 Internal error.
+  def test_resources_read_reports_a_missing_file_as_a_bad_parameter
+    attachment = Attachment.where(:container_type => 'Issue').first
+    skip 'no attachment fixture' if attachment.nil?
+    skip 'the fixture file exists on this machine' if File.exist?(attachment.diskfile)
+
+    error = rpc('resources/read', { :uri => "sensei://issues/#{attachment.container_id}/attachments/#{attachment.id}" })['error']
+
+    assert_equal(-32602, error['code'])
+    assert_includes error['message'], 'unavailable'
   end
 
 end

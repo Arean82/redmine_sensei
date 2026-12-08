@@ -22,16 +22,31 @@ module RedmineSensei
 
     attr_reader :issue, :rule
 
+    # The constructor still takes the issue under analysis. Which object the
+    # proposal writes to comes from the rule, so the two can never disagree.
     def initialize(issue, rule)
       @issue = issue
       @rule = rule
+    end
+
+    # The write target: the project for a project rule, the issue otherwise.
+    def target
+      @target ||= project_target? ? issue.project : issue
+    end
+
+    def project_target?
+      rule.respond_to?(:project_target?) && rule.project_target?
     end
 
     # Base fields plus the custom fields that actually exist. A stored id whose
     # custom field was deleted after the rule was written is dropped here rather
     # than failing later on every write.
     def allowed_fields
-      rule.allowed_fields.select { |field| RedmineSensei.valid_field?(field) }
+      if project_target?
+        rule.allowed_fields.select { |field| RedmineSensei.valid_project_field?(field) }
+      else
+        rule.allowed_fields.select { |field| RedmineSensei.valid_field?(field) }
+      end
     end
 
     # changes: Hash of field name => value, as produced by the model.
@@ -66,6 +81,13 @@ module RedmineSensei
     end
 
     def current_value(field)
+      if project_target?
+        id = RedmineSensei.project_custom_field_id(field)
+        return target.read_attribute(field) if id.nil?
+
+        return target.custom_field_value(id)
+      end
+
       id = RedmineSensei.custom_field_id(field)
       return issue.read_attribute(field) if id.nil?
 
@@ -93,6 +115,7 @@ module RedmineSensei
     end
 
     def normalise(field, value)
+      return normalise_project_field(field, value) if project_target?
       return normalise_custom_field(field, value) if RedmineSensei.custom_field_field?(field)
 
       case field
@@ -169,6 +192,56 @@ module RedmineSensei
     # format, so a list field only accepts its possible values and a date field
     # only accepts a date. The same validator Redmine runs on save is used, which
     # keeps this class and the database in agreement.
+    # name and description are the two project columns a rule may propose; the
+    # custom fields go through the field's own format validator, exactly as issue
+    # custom fields do.
+    def normalise_project_field(field, value)
+      return [value.to_s, nil] if field == 'description'
+
+      if field == 'name'
+        text = value.to_s.strip
+        return [nil, 'name cannot be empty'] if text.empty?
+
+        limit = project_name_limit
+        return [nil, "name is longer than #{limit} characters"] if text.length > limit
+
+        return [text, nil]
+      end
+
+      normalise_project_custom_field(field, value)
+    end
+
+    def normalise_project_custom_field(field, value)
+      custom_field = RedmineSensei.project_custom_field_for(field)
+      return [nil, 'custom field does not exist'] if custom_field.nil?
+
+      available = target.custom_field_values.map(&:custom_field_id)
+      unless available.include?(custom_field.id)
+        return [nil, 'custom field is not available on this project']
+      end
+
+      normalised = cast_project_custom_value(custom_field, value)
+      candidate = CustomFieldValue.new(:custom_field => custom_field,
+                                       :customized => target, :value => normalised)
+      errors = custom_field.format.validate_custom_value(candidate)
+      return [nil, errors.first] if errors.any?
+
+      [normalised, nil]
+    end
+
+    def cast_project_custom_value(custom_field, value)
+      cast_custom_value(custom_field, value)
+    end
+
+    # Read from Project's own length validator rather than repeating 255 here, so
+    # a Redmine that changes the limit is followed instead of contradicted.
+    def project_name_limit
+      validator = Project.validators_on(:name).detect do |candidate|
+        candidate.respond_to?(:options) && candidate.options[:maximum].present?
+      end
+      validator ? validator.options[:maximum] : 255
+    end
+
     def normalise_custom_field(field, value)
       custom_field = RedmineSensei.custom_field_for(field)
       return [nil, 'custom field does not exist'] if custom_field.nil?

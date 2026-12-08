@@ -62,10 +62,25 @@ class SenseiSkillSchemaTest < ActiveSupport::TestCase
   end
 
   def test_a_skill_key_marks_the_rule_as_skill_bound
+    # A binding now has to name a registered skill: a typo would otherwise fall
+    # back to the rule's own instruction without anybody noticing.
+    RedmineSensei.register_skill('triage.v1', :label => 'Triage v1')
     record = rule(:skill_key => 'triage.v1')
+
     assert record.skill?
     assert record.save
     assert_equal 'triage.v1', record.reload.skill_key
+  ensure
+    RedmineSensei.reset_skills!
+    RedmineSensei::BuiltinTools.register_all!
+  end
+
+  def test_a_skill_key_that_names_nothing_is_refused
+    record = rule(:skill_key => 'triage.v1')
+
+    assert record.skill?
+    refute record.valid?
+    assert record.errors[:skill_key].any?
   end
 
   def test_a_proposal_defaults_to_a_field_edit_output

@@ -52,6 +52,7 @@ module RedmineSensei
     # enums are only emitted when the list is short enough to be useful; a very
     # large project would otherwise send thousands of assignee ids in the schema.
     def field_schema(field, issue)
+      return project_field_schema(field) if RedmineSensei.project_custom_field_field?(field)
       return custom_field_schema(field) if RedmineSensei.custom_field_field?(field)
 
       case field
@@ -63,6 +64,20 @@ module RedmineSensei
       when 'category_id' then id_schema(issue.project ? issue.project.issue_categories.pluck(:id) : [])
       else { 'type' => 'string' }
       end
+    end
+
+    # Project custom fields are enumerated the same way, when the list is short
+    # enough to be worth sending.
+    def project_field_schema(field)
+      return { 'type' => 'string' } if RedmineSensei::PROJECT_FIELDS.include?(field)
+
+      custom_field = RedmineSensei.project_custom_field_for(field)
+      return { 'type' => 'string' } if custom_field.nil?
+
+      values = custom_field.possible_values.to_a
+      return { 'type' => 'string' } if values.empty?
+
+      { 'type' => 'string', 'enum' => values.map(&:to_s) }
     end
 
     def custom_field_schema(field)

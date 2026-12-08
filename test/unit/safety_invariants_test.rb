@@ -129,13 +129,25 @@ class SenseiSafetyInvariantsTest < ActiveSupport::TestCase
   end
 
   # 48: the plugin does not fight another widget on the same hook.
+  #
+  # The assertion is on the registration, not on the bare name: the hook is
+  # mentioned in a comment explaining why it is avoided, and a substring check
+  # would fail on that comment rather than on a real mount.
   def test_sensei_does_not_mount_anything_on_the_body_bottom_hook
     # redmine_ai_assistant mounts its chat widget on view_layouts_base_body_bottom;
     # Sensei must not, or two docks would render in the same corner.
     source = File.read(File.expand_path('../../lib/redmine_sensei/hooks.rb', __dir__))
 
     assert_includes source, 'view_layouts_base_html_head'
-    refute_includes source, 'view_layouts_base_body_bottom'
+    refute_includes source, 'render_on :view_layouts_base_body_bottom'
+    refute_includes source, ':view_layouts_base_body_bottom =>'
+  end
+
+  # 48b: the completion script lives inside the issue form, not on every page.
+  def test_the_completion_script_is_mounted_on_the_form_hook
+    source = File.read(File.expand_path('../../lib/redmine_sensei/hooks.rb', __dir__))
+
+    assert_includes source, 'render_on :view_issues_form_details_bottom'
   end
 
   # 49: retrieval is scoped to one project, so a hit from another project can
@@ -184,6 +196,36 @@ class SenseiSafetyInvariantsTest < ActiveSupport::TestCase
     assert_includes user, injected
   ensure
     @issue.reload.update_columns(:description => '')
+  end
+
+  # 48c: the wiki editor gets its completion script from the head hook, because
+  # this Redmine has no wiki form hook of its own. It must be scoped to wiki#edit
+  # and nothing else, or the script would ship everywhere again.
+  def test_the_wiki_completion_script_is_scoped_to_the_wiki_editor
+    hook = RedmineSensei::Hooks.instance
+    store('mode' => 'ai_first')
+
+    stub = Struct.new(:controller_name, :action_name)
+    wiki_edit = stub.new('wiki', 'edit')
+    wiki_show = stub.new('wiki', 'show')
+    issue_new = stub.new('issues', 'new')
+
+    assert hook.send(:wiki_edit?, wiki_edit)
+    refute hook.send(:wiki_edit?, wiki_show)
+    refute hook.send(:wiki_edit?, issue_new)
+
+    # Only wiki#edit asks for the script; the render itself is exercised by the
+    # partial's own template, which needs a live wiki page this environment cannot
+    # render (see TODO item 3).
+    refute hook.send(:wiki_edit?, nil)
+  end
+
+  def test_the_wiki_completion_script_is_off_outside_ai_first
+    hook = RedmineSensei::Hooks.instance
+    store('mode' => 'default')
+    controller = Struct.new(:controller_name, :action_name).new('wiki', 'edit')
+
+    assert_nil hook.send(:wiki_completion_script, controller)
   end
 
   private

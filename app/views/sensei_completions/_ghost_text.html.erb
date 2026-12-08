@@ -1,0 +1,77 @@
+<%# Rendered inside the issue form. Everything the script needs travels as data
+    attributes so there is no second place to configure, and the whole block is
+    skipped unless AI-first mode is on and the person is signed in. %>
+<% project = @project || (@issue && @issue.project) %>
+<% if User.current.logged? && project && RedmineSensei.enabled? && RedmineSensei.ai_first? %>
+<script>
+(function() {
+  var field = document.getElementById('issue_description');
+  if (!field) { return; }
+
+  var url = '<%= sensei_completions_path %>';
+  var projectId = '<%= j(project.identifier.to_s) %>';
+  var meta = document.querySelector('meta[name="csrf-token"]');
+  var token = meta ? meta.content : '';
+  var pending = null;
+  var suggestion = '';
+
+  var hint = document.createElement('div');
+  hint.className = 'sensei-ghost-hint';
+  hint.style.display = 'none';
+  field.parentNode.insertBefore(hint, field.nextSibling);
+
+  function clear() {
+    suggestion = '';
+    hint.textContent = '';
+    hint.style.display = 'none';
+  }
+
+  function ask() {
+    var body = new FormData();
+    body.append('project_id', projectId);
+    body.append('text', field.value);
+    body.append('authenticity_token', token);
+
+    fetch(url, {
+      method: 'POST',
+      body: body,
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': token, 'Accept': 'application/json' }
+    }).then(function (response) {
+      if (!response.ok) { return null; }
+      return response.json();
+    }).then(function (data) {
+      if (!data || !data.completion) { return; }
+      suggestion = data.completion;
+      hint.textContent = '<%= j(l(:label_sensei_completion_accept)) %> ' + suggestion;
+      hint.style.display = 'block';
+    }).catch(function () {});
+  }
+
+  field.addEventListener('input', function () {
+    clear();
+    if (pending) { clearTimeout(pending); pending = null; }
+    // Short text gives the model nothing to continue, and it is exactly the case
+    // where a suggestion would be noise.
+    if (field.value.trim().length < 15) { return; }
+    pending = setTimeout(ask, 900);
+  });
+
+  // Shift+Tab, Ctrl+Tab and Alt+Tab are left alone, and Tab is only intercepted
+  // while a suggestion is actually on screen, so focus is never trapped.
+  field.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey) { return; }
+    if (suggestion === '') { return; }
+
+    event.preventDefault();
+    var separator = field.value.endsWith(' ') || field.value.endsWith('\n') ? '' : ' ';
+    field.value = field.value + separator + suggestion;
+    clear();
+    field.dispatchEvent(new Event('input'));
+  });
+
+  // Leaving the field drops an offer that no longer applies.
+  field.addEventListener('blur', clear);
+})();
+</script>
+<% end %>

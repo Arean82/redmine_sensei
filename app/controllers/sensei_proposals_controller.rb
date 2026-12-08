@@ -225,6 +225,7 @@ class SenseiProposalsController < ApplicationController
       :id => proposal.id,
       :issue_id => proposal.issue_id,
       :project_id => proposal.project_id,
+      :target_type => proposal.target_type,
       :status => proposal.status,
       :changes => proposal.changes,
       :rationale => proposal.rationale,

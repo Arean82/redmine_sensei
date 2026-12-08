@@ -35,29 +35,38 @@ Redmine::Plugin.register :redmine_sensei do
     permission :run_sensei_analysis, {
       sensei_analysis: [:create]
     }
-    # The Ask panel is its own capability, so a project can allow governed
-    # automation without letting anyone talk to the assistant.
-    #
-    # Skill test invocation is deliberately not here: its only entry point is the
-    # skills screen under Administration, it renders that admin layout, and it
-    # sends an arbitrary issue's text to the provider, so it stays administrator
-    # only. Declaring it here made the permission grant something no member could
-    # reach.
+    # Reports read the project's own numbers and then ask the model to summarise
+    # them, so they get a permission of their own: a project can allow automation
+    # and reports without exposing the conversational panel.
+    permission :view_sensei_reports, {
+      sensei_reports: [:show]
+    }, read: true
+    # The Ask panel, its stream and inline completion are the conversational
+    # surface. Skill test invocation is deliberately not here: its only entry
+    # point is the admin skills screen, it renders that admin layout, and it sends
+    # an arbitrary issue's text to the provider, so it stays administrator only.
     permission :use_sensei_chat, {
-      sensei_chat: [:show, :create]
+      sensei_chat: [:show, :create],
+      sensei_completions: [:create]
     }
   end
 
+  # Redmine's admin menu draws its glyph from the icon-<name> class, which maps to
+  # a symbol in app/assets/images/icons.svg. A bare 'icon' class renders the slot
+  # with no picture, which is why these two entries looked unlabelled. 'bulb' and
+  # 'package' are both in the sprite and unused by the core entries above.
   menu :admin_menu, :sensei_rules,
        { controller: 'sensei_rules', action: 'index' },
        caption: :label_sensei_rules,
-       html: { class: 'icon' },
+       icon: 'bulb',
+       html: { class: 'icon icon-bulb' },
        plugin: :redmine_sensei
 
   menu :admin_menu, :sensei_skills,
        { controller: 'sensei_skills', action: 'index' },
        caption: :label_sensei_skills,
-       html: { class: 'icon' },
+       icon: 'package',
+       html: { class: 'icon icon-package' },
        plugin: :redmine_sensei
 
   # The caption is resolved per request so the entry disappears in Default mode
@@ -67,6 +76,14 @@ Redmine::Plugin.register :redmine_sensei do
        if: proc { RedmineSensei.ai_first? },
        caption: :label_sensei_chat,
        after: :sensei_proposals,
+       param: :project_id,
+       plugin: :redmine_sensei
+
+  menu :project_menu, :sensei_report,
+       { controller: 'sensei_reports', action: 'show' },
+       if: proc { RedmineSensei.ai_first? },
+       caption: :label_sensei_report,
+       after: :sensei_chat,
        param: :project_id,
        plugin: :redmine_sensei
 

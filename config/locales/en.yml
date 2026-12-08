@@ -9,6 +9,7 @@ en:
   label_sensei_all_projects: "All projects"
   label_sensei_trigger_event: "Fires on"
   label_sensei_allowed_fields: "Fields the AI may change"
+  label_sensei_target_info: "What this rule writes to. A project rule proposes project fields from the issue that revealed the problem, and always waits for a reviewer."
   label_sensei_allowed_fields_info: "Every other field is dropped before a proposal is stored."
   label_sensei_allowed_custom_fields: "Custom fields the AI may change"
   label_sensei_allowed_custom_fields_info: "Only issue custom fields are listed. A value must pass the field's own validation before it is stored."
@@ -208,6 +209,9 @@ en:
   label_sensei_search_result: "Result"
   label_sensei_skills: "Sensei skills"
   label_sensei_skill: "Skill"
+  label_sensei_no_skill: "None — use the instruction below"
+  label_sensei_kind_info: "What this rule produces: an issue field edit, a note, a report, or a classification."
+  label_sensei_rule_skill_info: "Optional. A bound skill supplies the instruction and its tools; this rule still decides which fields may change."
   label_sensei_skill_new: "New skill"
   label_sensei_skill_edit: "Edit skill"
   label_sensei_skill_key: "Key"
@@ -240,6 +244,21 @@ en:
   notice_sensei_skill_updated: "Skill updated."
   notice_sensei_skill_deleted: "Skill deleted."
   notice_sensei_skill_projects_updated: "Project selection saved."
+
+  # Project health report
+  permission_view_sensei_reports: "View Sensei reports"
+  label_sensei_report: "Project health"
+  label_sensei_report_intro: "Numbers come from this project's own issues, time entries and comments. Only the summary can be written by the model; the figures never are."
+  label_sensei_report_summary: "Summary (last %{days} days)"
+  label_sensei_report_open: "Open issues"
+  label_sensei_report_overdue: "Overdue"
+  label_sensei_report_stale: "Stale (>14 days)"
+  label_sensei_report_hours: "Hours logged"
+  label_sensei_report_comments: "Comments"
+
+  # Inline completion
+  label_sensei_completion_accept: "Tab to accept:"
+  label_sensei_completion_failed: "No suggestion available."
   label_sensei_mode: "Mode"
   label_sensei_mode_info: "Default keeps today's behaviour: the model proposes, a person approves. AI-first adds retrieval, an assistant surface and skills. The policy, the write path and the audit trail are identical in both."
   label_sensei_mode_ai_first_pending: "AI-first is selectable, but its surfaces are not built yet. Choosing it changes nothing until they ship."
@@ -247,6 +266,12 @@ en:
     mode:
       default: "Default"
       ai_first: "AI-first"
+    target:
+      issue: "The issue"
+      project: "Its project"
+    project_field:
+      name: "Project name"
+      description: "Project description"
     kind:
       field_edit: "Field edit"
       note: "Note"
@@ -256,6 +281,8 @@ en:
       role:
         user: "You"
         assistant: "Sensei"
+    report:
+      fallback: "Open: %{open}, overdue: %{overdue}, stale: %{stale}, hours (%{days}d): %{hours}, comments (%{days}d): %{comments}."
     search_kind:
       issue: "Issue"
       comment: "Comment"

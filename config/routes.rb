@@ -3,6 +3,8 @@
 # Plugin routes. Every route is mounted under the plugin's own path space so it
 # cannot shadow a Redmine route.
 get 'projects/:project_id/sensei_proposals', :to => 'sensei_proposals#index', :as => 'project_sensei_proposals'
+get 'projects/:project_id/sensei_report', :to => 'sensei_reports#show', :as => 'project_sensei_report'
+post 'sensei_completions', :to => 'sensei_completions#create', :as => 'sensei_completions'
 
 resources :sensei_proposals, :only => [:index, :show] do
   collection do

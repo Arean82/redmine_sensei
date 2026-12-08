@@ -12,10 +12,36 @@ module RedmineSensei
     def plugin
       previous = sensei_mode_before_save
       super
+      sensei_encrypt_stored_key
       sensei_record_mode_change(previous)
     end
 
     private
+
+    # The form posts the key in clear text and Redmine writes the hash as it
+    # arrives, so the plaintext would sit in the settings table — and therefore
+    # in every dump and backup. Encrypt it after the generic save, which also
+    # keeps SettingsController's own behaviour untouched.
+    #
+    # A key that already carries the prefix is left alone, so saving the page
+    # twice does not double-encrypt, and an installation that never sets a key
+    # writes nothing.
+    def sensei_encrypt_stored_key
+      return unless params[:id].to_s == 'redmine_sensei'
+      return unless request.post?
+
+      stored = RedmineSensei.stored_settings
+      key = stored['api_key'].to_s
+      return if key.empty? || RedmineSensei.encrypted_api_key?(key)
+
+      Setting['plugin_redmine_sensei'] =
+        stored.merge('api_key' => RedmineSensei.encrypt_api_key(key))
+      Setting.clear_cache
+    rescue StandardError => e
+      # A failure here must never cost the administrator the save they made; the
+      # key stays readable, which is what the plugin did before this existed.
+      Rails.logger.warn("redmine_sensei: could not encrypt the stored key: #{e.class}: #{e.message}")
+    end
 
     # nil means "not a Sensei save", which is what stops the audit from firing on
     # every other plugin's settings page.

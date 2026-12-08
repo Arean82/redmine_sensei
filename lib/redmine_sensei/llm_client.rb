@@ -320,7 +320,9 @@ module RedmineSensei
       from_env = ENV[RedmineSensei::API_KEY_ENV].to_s.strip
       return from_env if from_env.present?
 
-      @settings['api_key'].to_s.strip
+      # The stored value may be ciphertext; decrypting here is what keeps the
+      # Authorization header a real key instead of an "enc:..." blob.
+      RedmineSensei.decrypt_api_key(@settings['api_key'].to_s.strip)
     end
 
     def model
