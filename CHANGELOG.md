@@ -37,6 +37,21 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   environment variables take precedence.
 - `docs/PROTOCOLS.md` documents the adapter contract and all six built-ins.
 
+- **MCP client.** `RedmineSensei::McpClient` consumes an external MCP server
+  (streamable HTTP), registers its tools read-only as `mcp__<tool>`, caches them
+  for ten minutes and fetches on first use only.
+- **Vertex embeddings** through `:predict`, so retrieval works on Vertex.
+- **Bedrock streaming for every family** through a binary event-stream decoder,
+  and **tool calling on Cohere** as well as Claude.
+- **Tool calling on Titan, Llama and Mistral on Bedrock** through a JSON envelope
+  in the prompt, parsed back into a normalised tool call, so all five families
+  answer `supports_tools?(model) == true`.
+
+- **Settings instead of constants.** MCP client prefix, cache lifetime and the
+  read-only registration flag are settings; the Bedrock JSON-envelope tool mode
+  has its own toggle (`bedrock_envelope_tools`). Native Claude/Cohere tool support
+  is unaffected by the toggle.
+
 ### Fixed
 - The AWS credentials block in the settings page is hidden unless the protocol is
   Bedrock or auto, instead of being shown for every provider.
@@ -46,7 +61,7 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 
 ### Verified
 - Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
-  544 runs, 1437 assertions, 0 failures, 0 errors, 0 skips.
+  560 runs, 1494 assertions, 0 failures, 0 errors, 0 skips.
 
 ### Added
 

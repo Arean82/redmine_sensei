@@ -486,8 +486,17 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
     assert_equal 'v', RedmineSensei::Protocols::Vertex.parse(body, :model => 'm', :latency => 1).content
   end
 
-  def test_vertex_reports_embeddings_unavailable
-    refute RedmineSensei::Protocols::Vertex.supports_embeddings?
+  def test_vertex_supports_embeddings_through_predict
+    base = 'https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/l/publishers/google/models'
+    assert RedmineSensei::Protocols::Vertex.supports_embeddings?
+    assert_equal "#{base}/text-embedding-005:predict",
+                 RedmineSensei::Protocols::Vertex.embeddings_url(base, 'text-embedding-005')
+    assert_equal %w[instances],
+                 JSON.parse(RedmineSensei::Protocols::Vertex.embeddings_body('x', 'm')).keys
+    assert_equal [0.5, 0.25],
+                 RedmineSensei::Protocols::Vertex.parse_embeddings(
+                   { 'predictions' => [{ 'embeddings' => { 'values' => [0.5, 0.25] } }] }
+                 )
   end
 
   def test_vertex_is_detected_from_aiplatform
@@ -583,12 +592,108 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
     assert_equal 'bedrock-2023-05-31', parsed['anthropic_version']
   end
 
-  def test_bedrock_only_streams_the_claude_family
+  def test_every_bedrock_family_streams_through_the_event_stream
     base = 'https://bedrock-runtime.us-east-1.amazonaws.com'
-    assert_equal "#{base}/model/anthropic.claude-3/invoke-with-response-stream",
-                 RedmineSensei::Protocols::Bedrock.stream_url(base, 'anthropic.claude-3')
-    assert_equal "#{base}/model/amazon.titan-text-express-v1/invoke",
-                 RedmineSensei::Protocols::Bedrock.stream_url(base, 'amazon.titan-text-express-v1')
+    %w[anthropic.claude-3 amazon.titan-text-express-v1 meta.llama3-8b-instruct-v1:0
+       mistral.mistral-7b-instruct-v0:2 cohere.command-text-v14].each do |model|
+      assert_equal "#{base}/model/#{model}/invoke-with-response-stream",
+                   RedmineSensei::Protocols::Bedrock.stream_url(base, model), model
+    end
+  end
+
+  def test_every_bedrock_family_can_call_tools
+    bedrock = RedmineSensei::Protocols::Bedrock
+    %w[anthropic.claude-3 cohere.command-r-v1:0 amazon.titan-text-express-v1
+       meta.llama3-8b-instruct-v1:0 mistral.mistral-7b-instruct-v0:2].each do |model|
+      assert bedrock.supports_tools?(model), model
+    end
+    assert bedrock.native_tools?('anthropic.claude-3')
+    assert bedrock.native_tools?('cohere.command-r-v1:0')
+    assert bedrock.emulated_tools?('amazon.titan-text-express-v1')
+    assert bedrock.emulated_tools?('meta.llama3-8b-instruct-v1:0')
+    assert bedrock.emulated_tools?('mistral.mistral-7b-instruct-v0:2')
+  end
+
+  def test_the_bedrock_envelope_can_be_turned_off
+    Setting['plugin_redmine_sensei'] = { 'bedrock_envelope_tools' => '0' }
+    Setting.clear_cache
+
+    refute RedmineSensei::Protocols::Bedrock.supports_tools?('meta.llama3-8b-instruct-v1:0')
+    assert RedmineSensei::Protocols::Bedrock.supports_tools?('anthropic.claude-3')
+  ensure
+    Setting['plugin_redmine_sensei'] = {}
+    Setting.clear_cache
+  end
+
+  def test_the_prompt_families_get_the_tool_catalogue_in_the_prompt
+    tools = [{ 'type' => 'function',
+               'function' => { 'name' => 'read_issue', 'description' => 'Read one issue',
+                               'parameters' => { 'type' => 'object', 'properties' => {} } } }]
+    parsed = JSON.parse(RedmineSensei::Protocols::Bedrock.body(
+                          [{ :role => 'user', :content => 'look at 42' }],
+                          :model => 'meta.llama3-8b-instruct-v1:0', :temperature => 0.2,
+                          :tools => tools
+                        ))
+    assert_includes parsed['prompt'], 'user: look at 42'
+    assert_includes parsed['prompt'], '"tool"'
+    assert_includes parsed['prompt'], 'read_issue'
+  end
+
+  def test_a_json_envelope_becomes_a_normalised_tool_call
+    reply = { 'results' => [{ 'outputText' => { 'tool' => 'read_issue',
+                                                'arguments' => { 'id' => 42 } }.to_json,
+                              'tokenCount' => 3 }] }
+    response = RedmineSensei::Protocols::Bedrock.parse(reply, :model => 'amazon.titan-text-express-v1',
+                                                              :latency => 1)
+    call = response.tool_calls.first
+    assert_equal 'read_issue', call['function']['name']
+    assert_equal 42, JSON.parse(call['function']['arguments'])['id']
+    assert_nil response.content
+  end
+
+  def test_plain_text_is_not_mistaken_for_a_tool_call
+    reply = { 'generation' => 'I would not call a tool here.' }
+    response = RedmineSensei::Protocols::Bedrock.parse(reply, :model => 'meta.llama3-8b-instruct-v1:0',
+                                                              :latency => 1)
+    assert_nil response.tool_calls
+    assert_equal 'I would not call a tool here.', response.content
+  end
+
+  def test_bedrock_sends_cohere_tools_in_the_cohere_shape
+    tools = [{ 'type' => 'function',
+               'function' => { 'name' => 'read_issue', 'description' => 'Read one issue',
+                               'parameters' => { 'type' => 'object',
+                                                 'properties' => { 'id' => { 'type' => 'integer' } },
+                                                 'required' => %w[id] } } }]
+    parsed = JSON.parse(RedmineSensei::Protocols::Bedrock.body(
+                          [{ :role => 'user', :content => 'x' }],
+                          :model => 'cohere.command-r-v1:0', :temperature => 0.1, :tools => tools
+                        ))
+    tool = parsed['tools'].first
+    assert_equal 'read_issue', tool['name']
+    assert_equal 'integer', tool['parameter_definitions']['id']['type']
+    assert tool['parameter_definitions']['id']['required']
+  end
+
+  def test_the_aws_event_stream_decoder_reads_binary_frames
+    payload = { 'outputText' => 'hi' }.to_json
+    headers = ''
+    total = 12 + headers.bytesize + payload.bytesize + 4
+    frame = [total, headers.bytesize].pack('NN') + [0].pack('N') + headers + payload + [0].pack('N')
+
+    decoded = RedmineSensei::Protocols.event_stream_payloads(frame)
+    assert_equal 1, decoded.size
+    assert_equal 'hi', decoded.first['outputText']
+    assert_equal ['hi'], RedmineSensei::Protocols::Bedrock.deltas(frame)
+  end
+
+  def test_a_base64_wrapped_event_is_unwrapped
+    inner = { 'generation' => 'yo' }.to_json
+    wrapped = { 'bytes' => Base64.strict_encode64(inner) }.to_json
+    total = 12 + wrapped.bytesize + 4
+    frame = [total, 0].pack('NN') + [0].pack('N') + wrapped + [0].pack('N')
+
+    assert_equal ['yo'], RedmineSensei::Protocols::Bedrock.deltas(frame)
   end
 
   def test_bedrock_is_detected_from_its_host

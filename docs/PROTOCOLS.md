@@ -12,8 +12,8 @@ HTTP request and how to read the answer back.
 | `anthropic` | `POST /messages`, `content[].text`, `x-api-key` + `anthropic-version` | yes | **no** | no (tool schema instead) |
 | `gemini` | `POST /models/{model}:generateContent`, `candidates[].content.parts[]` | yes | yes | yes |
 | `cohere` | `POST /v2/chat`, `message.content[].text` | yes | yes | yes |
-| `vertex` | Gemini's body at `projects/{p}/locations/{l}/publishers/google/models/{model}:generateContent`, OAuth bearer | yes | **no** | no |
-| `bedrock` | SigV4-signed `POST /model/{id}/invoke`; families: `anthropic.*`, `amazon.titan*`, `meta.llama*`, `mistral.*`, `cohere.*` | Claude only | **no** | no |
+| `vertex` | Gemini's body at `.../publishers/google/models/{model}:generateContent`, OAuth bearer; embeddings via `:predict` | yes | yes | no |
+| `bedrock` | SigV4-signed `POST /model/{id}/invoke`; families: `anthropic.*`, `amazon.titan*`, `meta.llama*`, `mistral.*`, `cohere.*`; every family streams through the binary event stream | all five | **no** | no |
 | `auto` | picks a protocol from the endpoint host | — | — | — |
 
 `auto` is the default. It matches the endpoint host against the registered host
@@ -42,14 +42,45 @@ family — Claude (`anthropic.*`, tool calling, streaming), Titan
 Cohere (`message`/`text`). An unknown family (for example an image model) is
 refused with a `ConfigurationError` rather than sent a body it cannot read.
 
-**Bedrock tool calling and streaming:** tool calling works on Claude only. The
-single-prompt families answer one JSON document, so streaming emits the whole
-text once instead of token by token.
+Both mechanisms are operator-controlled settings: **Bedrock: JSON-envelope tool
+calling on Titan, Llama and Mistral** (`bedrock_envelope_tools`) turns the
+emulation on or off, and the MCP client exposes its **prefix**, **cache minutes**
+and **read-only** flag as settings rather than constants.
+
+**Bedrock tool calling:** Claude and Cohere's command models carry a tool schema
+in the request body (`native_tools?`). Titan and Llama take a bare prompt and
+Mistral's Bedrock body has no tools field, so those three use a documented JSON
+envelope instead (`emulated_tools?`): the prompt lists the tool catalogue and
+asks for `{"tool": "<name>", "arguments": {...}}`, and a reply that is exactly
+that object is converted into the same normalised tool call the loop already
+executes. A plain-text answer is never mistaken for a call. All five families
+therefore answer `supports_tools?(model) == true`.
+
+**Bedrock streaming:** all five families stream. The transport is AWS's binary
+event stream, not SSE, so `Protocols.event_stream_payloads` decodes the
+`[length][headers][payload][crc]` frames and each family's own text key is read
+from the payload.
 
 Because no embeddings endpoint exists on Anthropic, retrieval and the semantic
 context report are reported as unavailable on that protocol instead of failing
 at request time. Everything else (chat, streaming, tools, proposals, runs)
 works identically on all three.
+
+## Vertex embeddings
+
+Vertex embeds through `:predict` (`text-embedding-005`, `text-embedding-004`),
+not Gemini's `:embedContent`: the request is `{"instances":[{"content": …}]}` and
+the vector arrives at `predictions[0].embeddings.values`. Both shapes are read.
+
+## MCP client
+
+`RedmineSensei::McpClient` consumes another MCP server over streamable HTTP:
+`tools/list` discovers, `tools/call` executes, results are joined from their
+content blocks. Discovered tools are registered read-only as
+`mcp__<toolname>`, cached for ten minutes, and fetched on first use — never at
+boot, so a server that is down cannot stop Redmine from starting. Enable it with
+**Use an external MCP server** plus a URL and optional bearer token
+(`REDMINE_SENSEI_MCP_URL` / `REDMINE_SENSEI_MCP_TOKEN` take precedence).
 
 ## Registering another protocol
 

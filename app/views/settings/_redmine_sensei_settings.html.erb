@@ -236,6 +236,54 @@
     <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
   </p>
 
+  <%# Client side: Sensei consuming another MCP server's tools. Its own switch,
+      because exposing an endpoint and calling someone else's are separate
+      decisions. %>
+  <p>
+    <label for="settings_bedrock_envelope_tools"><%= l(:label_sensei_bedrock_envelope_tools) %></label>
+    <%= check_box_tag 'settings[bedrock_envelope_tools]', '1', settings['bedrock_envelope_tools'].to_s != '0' %>
+    <em class="info"><%= l(:label_sensei_bedrock_envelope_tools_info) %></em>
+  </p>
+
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_mcp_client_legend) %></legend>
+    <p>
+      <label for="settings_mcp_client_enabled"><%= l(:label_sensei_mcp_client_enabled) %></label>
+      <%= check_box_tag 'settings[mcp_client_enabled]', '1', settings['mcp_client_enabled'].to_s == '1' %>
+      <em class="info"><%= l(:label_sensei_mcp_client_enabled_info) %></em>
+    </p>
+    <p>
+      <label for="settings_mcp_client_url"><%= l(:label_sensei_mcp_client_url) %></label>
+      <%= text_field_tag 'settings[mcp_client_url]', settings['mcp_client_url'], :size => 60 %>
+      <em class="info"><%= l(:label_sensei_mcp_client_url_info) %></em>
+    </p>
+    <p>
+      <label for="settings_mcp_client_token"><%= l(:label_sensei_mcp_client_token) %></label>
+      <%= password_field_tag 'settings[mcp_client_token]', RedmineSensei.decrypt_api_key(settings['mcp_client_token'].to_s), :size => 50 %>
+    </p>
+    <p>
+      <label for="settings_mcp_client_timeout"><%= l(:label_sensei_mcp_client_timeout) %></label>
+      <%= text_field_tag 'settings[mcp_client_timeout]', settings['mcp_client_timeout'], :size => 6 %>
+      <em class="info"><%= l(:label_sensei_mcp_client_timeout_info) %></em>
+    </p>
+    <p>
+      <label for="settings_mcp_client_prefix"><%= l(:label_sensei_mcp_client_prefix) %></label>
+      <%= text_field_tag 'settings[mcp_client_prefix]', settings['mcp_client_prefix'], :size => 20 %>
+      <em class="info"><%= l(:label_sensei_mcp_client_prefix_info) %></em>
+    </p>
+    <p>
+      <label for="settings_mcp_client_cache_minutes"><%= l(:label_sensei_mcp_client_cache_minutes) %></label>
+      <%= text_field_tag 'settings[mcp_client_cache_minutes]', settings['mcp_client_cache_minutes'], :size => 6 %>
+      <em class="info"><%= l(:label_sensei_mcp_client_cache_minutes_info) %></em>
+    </p>
+    <p>
+      <label for="settings_mcp_client_read_only"><%= l(:label_sensei_mcp_client_read_only) %></label>
+      <%= check_box_tag 'settings[mcp_client_read_only]', '1', settings['mcp_client_read_only'].to_s != '0' %>
+      <em class="info"><%= l(:label_sensei_mcp_client_read_only_info) %></em>
+    </p>
+  </fieldset>
+  </p>
+
   <hr>
 
   <p>

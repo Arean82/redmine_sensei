@@ -138,6 +138,44 @@ module RedmineSensei
       (message[:role] || message['role']).to_s
     end
 
+    # AWS Bedrock streams as a binary event stream, not SSE: each frame is
+    # [4-byte total length][4-byte headers length][4-byte prelude CRC]
+    # [headers][payload][4-byte message CRC]. The payload of a streamed chunk is
+    # JSON, sometimes wrapped as {"bytes": "<base64>"}. Returned as a list of
+    # decoded JSON documents so every family parses its own keys.
+    def event_stream_payloads(raw)
+      data = raw.to_s.b
+      found = []
+      offset = 0
+      while offset + 12 <= data.bytesize
+        total = data.byteslice(offset, 4).unpack1('N')
+        break if total.nil? || total < 16 || offset + total > data.bytesize
+
+        headers_length = data.byteslice(offset + 4, 4).unpack1('N')
+        payload_start = offset + 12 + headers_length.to_i
+        payload_end = offset + total - 4
+        break if payload_end < payload_start
+
+        payload = data.byteslice(payload_start, payload_end - payload_start)
+        found.concat(decode_event_payload(payload))
+        offset += total
+      end
+      found
+    end
+
+    def decode_event_payload(payload)
+      text = payload.to_s.dup.force_encoding('UTF-8')
+      return [] unless text.valid_encoding?
+
+      parsed = JSON.parse(text)
+      wrapped = parsed.is_a?(Hash) ? parsed['bytes'] : nil
+      return decode_event_payload(Base64.decode64(wrapped)) if wrapped.is_a?(String)
+
+      [parsed]
+    rescue JSON::ParserError, ArgumentError
+      []
+    end
+
     # The OpenAI-style tool calls this plugin normalises everything to, so the
     # tool loop keeps working against any provider.
     def normalised_call(id, name, arguments)
@@ -447,6 +485,8 @@ module RedmineSensei
         Array(rows).map { |row| row.is_a?(Hash) ? row['id'] : row }.reject { |name| name.to_s.strip.empty? }
       end
 
+      # Anthropic has no embeddings endpoint at all, so retrieval is unavailable
+      # on this protocol instead of failing at request time.
       def embeddings_url(_endpoint, _model)
         nil
       end
@@ -821,11 +861,8 @@ module RedmineSensei
         false
       end
 
-      # Embeddings on Vertex use :predict with a different body, which this
-      # adapter does not implement, so retrieval is reported unavailable rather
-      # than attempted and failing.
       def supports_embeddings?
-        false
+        true
       end
 
       def url(endpoint, model)
@@ -872,8 +909,23 @@ module RedmineSensei
         Array(body['models']).map { |row| row['name'].to_s.split('/').last.to_s }.reject(&:empty?)
       end
 
-      def embeddings_url(_endpoint, _model)
-        nil
+      # Vertex embeds through :predict, not Gemini's :embedContent.
+      def embeddings_url(endpoint, model)
+        base = endpoint.to_s.chomp('/')
+        prefix = base.include?('/publishers/google/models') ? base.split('/publishers/google/models').first.to_s : base
+        "#{prefix}/publishers/google/models/#{model}:predict"
+      end
+
+      def embeddings_body(text, _model)
+        { :instances => [{ :content => text }] }.to_json
+      end
+
+      def parse_embeddings(body)
+        values = body.dig('predictions', 0, 'embeddings', 'values')
+        return values.map(&:to_f) if values.is_a?(Array)
+
+        legacy = body.dig('predictions', 0, 'embeddings')
+        legacy.is_a?(Array) ? legacy.map(&:to_f) : nil
       end
     end
 
@@ -907,13 +959,9 @@ module RedmineSensei
         "#{endpoint.to_s.chomp('/')}/model/#{model}/invoke"
       end
 
-      # Only Claude streams token by token on Bedrock. The other families answer
-      # one JSON document, so they use the blocking invoke and the parser reads
-      # the whole body; asking for the binary event stream would hand back bytes
-      # this adapter cannot read.
+      # Every family can stream; what differs is the payload inside each binary
+      # event, which deltas reads per family.
       def stream_url(endpoint, model)
-        return url(endpoint, model) unless anthropic_family?(model)
-
         "#{endpoint.to_s.chomp('/')}/model/#{model}/invoke-with-response-stream"
       end
 
@@ -936,6 +984,31 @@ module RedmineSensei
       def cohere_family?(model)
         model.to_s.start_with?('cohere.')
       end
+
+      # Claude and Cohere carry a tool schema natively. Titan, Llama and Mistral
+      # have no tools field in their Bedrock bodies, so they get the documented
+      # JSON envelope below instead: the prompt lists the tools and the reply is
+      # parsed back into the same normalised call the loop already executes.
+      def native_tools?(model)
+        %i[anthropic cohere].include?(family_of(model))
+      end
+
+      def emulated_tools?(model)
+        return false unless RedmineSensei.settings['bedrock_envelope_tools'].to_s != '0'
+
+        %i[titan llama mistral].include?(family_of(model))
+      end
+
+      def supports_tools?(model = nil)
+        return true if model.nil?
+
+        native_tools?(model) || emulated_tools?(model)
+      end
+
+      ENVELOPE_INSTRUCTIONS = 'You may use a tool. To call one, reply with only JSON: ' \
+                              '{"tool": "<name>", "arguments": {...}} and nothing else. ' \
+                              'When no tool is needed, answer normally in plain text. ' \
+                              'Tools available:'.freeze
 
       def family_of(model)
         return :anthropic if anthropic_family?(model)
@@ -962,28 +1035,79 @@ module RedmineSensei
           parsed['anthropic_version'] = ANTHROPIC_VERSION
           parsed.to_json
         when :titan
-          { :inputText => prompt_of(messages),
+          { :inputText => prompt_with_tools(messages, tools, max_tokens),
             :textGenerationConfig => {
               :maxTokenCount => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
               :temperature => temperature
             } }.to_json
         when :llama
-          { :prompt => prompt_of(messages),
+          { :prompt => prompt_with_tools(messages, tools, max_tokens),
             :max_gen_len => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
             :temperature => temperature }.to_json
         when :mistral
-          { :prompt => prompt_of(messages),
+          { :prompt => prompt_with_tools(messages, tools, max_tokens),
             :max_tokens => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
             :temperature => temperature }.to_json
         when :cohere
-          { :message => prompt_of(messages),
-            :max_tokens => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
-            :temperature => temperature }.to_json
+          payload = { :message => prompt_of(messages),
+                      :max_tokens => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
+                      :temperature => temperature }
+          payload[:tools] = tools.map { |tool| cohere_tool(tool) } if tools.present?
+          payload.to_json
         else
           raise LlmClient::ConfigurationError,
                 "Bedrock model #{model} is not a family this adapter knows: " \
                 'expected anthropic.*, amazon.titan*, meta.llama*, mistral.* or cohere.*'
         end
+      end
+
+      # Titan, Llama and Mistral: the tools go into the prompt as JSON Schema and
+      # the reply is read back by parse.
+      def prompt_with_tools(messages, tools, _max_tokens)
+        base = prompt_of(messages)
+        return base if Array(tools).empty?
+
+        listing = Array(tools).map { |tool| tool_function(tool) }.to_json
+        "#{base}\n\n#{ENVELOPE_INSTRUCTIONS}\n#{listing}"
+      end
+
+      def tool_function(tool)
+        function = tool['function'] || tool[:function] || tool
+        { 'name' => function['name'] || function[:name],
+          'description' => function['description'] || function[:description],
+          'parameters' => function['parameters'] || function[:parameters] || {} }
+      end
+
+      # The envelope is only honoured when the whole reply is that JSON object,
+      # so a normal answer that happens to contain braces is not mistaken for a
+      # tool call.
+      def envelope_call(text)
+        trimmed = text.to_s.strip
+        return nil unless trimmed.start_with?('{') && trimmed.end_with?('}')
+
+        parsed = JSON.parse(trimmed)
+        return nil unless parsed.is_a?(Hash) && parsed['tool'].is_a?(String)
+
+        Protocols.normalised_call('call_envelope', parsed['tool'], parsed['arguments'] || {})
+      rescue JSON::ParserError
+        nil
+      end
+
+      # Cohere on Bedrock declares tools as name + parameter_definitions rather
+      # than a JSON Schema object.
+      def cohere_tool(tool)
+        function = tool['function'] || tool[:function] || {}
+        properties = function['parameters'].is_a?(Hash) ? function['parameters']['properties'] : nil
+        definitions = {}
+        Array(properties&.keys).each do |name|
+          spec = properties[name] || {}
+          definitions[name] = { :description => spec['description'].to_s,
+                                :type => spec['type'].to_s,
+                                :required => Array(function['parameters']['required']).include?(name) }
+        end
+        { :name => function['name'] || function[:name],
+          :description => function['description'] || function[:description],
+          :parameter_definitions => definitions }
       end
 
       # The single-prompt families have no message array, so the conversation is
@@ -996,34 +1120,37 @@ module RedmineSensei
         end.reject { |line| line.end_with?(': ') }.join("\n")
       end
 
-      def supports_tools?
-        true
-      end
-
       def parse(body, model:, latency:)
         case family_of(model)
         when :anthropic then Anthropic.parse(body, :model => model, :latency => latency)
         when :titan
           usage = body['inputTextTokenCount']
+          text = Array(body['results']).map { |row| row['outputText'] }.join
+          envelope = envelope_call(text)
           LlmClient::Response.new(
-            :content => Array(body['results']).map { |row| row['outputText'] }.join.to_s.then { |text| text.empty? ? nil : text },
+            :content => envelope ? nil : (text.empty? ? nil : text),
             :model => model, :prompt_tokens => usage,
-            :completion_tokens => body.dig('results', 0, 'tokenCount'), :latency_ms => latency
+            :completion_tokens => body.dig('results', 0, 'tokenCount'), :latency_ms => latency,
+            :tool_calls => envelope ? [envelope] : nil
           )
         when :llama
           text = body['generation'].to_s
+          envelope = envelope_call(text)
           LlmClient::Response.new(
-            :content => text.empty? ? nil : text, :model => model,
+            :content => envelope ? nil : (text.empty? ? nil : text), :model => model,
             :prompt_tokens => body['prompt_token_count'],
-            :completion_tokens => body['generation_token_count'], :latency_ms => latency
+            :completion_tokens => body['generation_token_count'], :latency_ms => latency,
+            :tool_calls => envelope ? [envelope] : nil
           )
         when :mistral
           text = body.dig('outputs', 0, 'text').to_s
           usage = body['usage'] || {}
+          envelope = envelope_call(text)
           LlmClient::Response.new(
-            :content => text.empty? ? nil : text, :model => model,
+            :content => envelope ? nil : (text.empty? ? nil : text), :model => model,
             :prompt_tokens => usage['input_tokens'],
-            :completion_tokens => usage['output_tokens'], :latency_ms => latency
+            :completion_tokens => usage['output_tokens'], :latency_ms => latency,
+            :tool_calls => envelope ? [envelope] : nil
           )
         when :cohere
           text = body['text'].to_s
@@ -1038,17 +1165,27 @@ module RedmineSensei
         response.content.nil? && Array(response.tool_calls).empty?
       end
 
-      # Claude on Bedrock streams Anthropic events. The other families answer with
-      # one JSON document, so the whole text is emitted once.
+      # Claude streams Anthropic SSE; the other families stream the same text
+      # keys as their blocking replies, wrapped in a binary event stream.
       def deltas(chunk)
-        return Anthropic.deltas(chunk) if chunk.to_s.include?('content_block_delta')
+        raw = chunk.to_s
+        return Anthropic.deltas(raw) if raw.include?('content_block_delta')
 
-        parsed = JSON.parse(chunk.to_s)
-        text = parsed['generation'] || parsed.dig('outputs', 0, 'text') || parsed['text'] ||
-               Array(parsed['results']).map { |row| row['outputText'] }.join
-        text.to_s.empty? ? [] : [text]
+        payloads = Protocols.event_stream_payloads(raw)
+        payloads = [JSON.parse(raw)] if payloads.empty?
+        payloads.flat_map { |payload| delta_of(payload) }
       rescue JSON::ParserError
         []
+      end
+
+      def delta_of(payload)
+        return [] unless payload.is_a?(Hash)
+
+        text = payload['generation'] || payload['text'] ||
+               payload.dig('outputs', 0, 'text') || payload['outputText'] ||
+               Array(payload['results']).map { |row| row['outputText'] }.join
+        text = payload.dig('delta', 'text') if text.to_s.empty?
+        text.to_s.empty? ? [] : [text]
       end
 
       def models_url(_endpoint)

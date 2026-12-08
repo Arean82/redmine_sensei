@@ -32,7 +32,7 @@ module RedmineSensei
 
       stored = RedmineSensei.stored_settings
       updates = {}
-      %w[api_key aws_access_key aws_secret_key].each do |field|
+      %w[api_key aws_access_key aws_secret_key mcp_client_token].each do |field|
         value = stored[field].to_s
         next if value.empty? || RedmineSensei.encrypted_api_key?(value)
 

@@ -39,7 +39,12 @@ module RedmineSensei
     private
 
     def definitions
-      @definitions ||= @tool_names.empty? ? nil : Tools.definitions(@tool_names)
+      @definitions ||= begin
+        # Remote MCP tools are discovered on first use, never at boot: a server
+        # that is down must not stop Redmine from starting.
+        McpClient.register_tools! if McpClient.enabled?
+        @tool_names.empty? ? nil : Tools.definitions(@tool_names)
+      end
     end
 
     def budget_spent?

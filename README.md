@@ -417,8 +417,8 @@ Sensei speaks **six wire formats**, chosen by the **Protocol** setting:
 | Anthropic (native) | `POST {endpoint}/messages`, `x-api-key` + `anthropic-version` |
 | Google Gemini (native) | `POST {endpoint}/models/{model}:generateContent`, `x-goog-api-key` |
 | Cohere (native) | `POST {endpoint}/v2/chat`, `Authorization: Bearer` |
-| Google Vertex AI | Gemini's body at `projects/…/publishers/google/models/{model}:generateContent`, OAuth bearer token |
-| AWS Bedrock | SigV4-signed `POST /model/{id}/invoke`; families: Claude, Titan, Llama, Mistral, Cohere (tool calling and streaming on Claude only) |
+| Google Vertex AI | Gemini's body at `…/publishers/google/models/{model}:generateContent`, OAuth bearer token; embeddings via `:predict` |
+| AWS Bedrock | SigV4-signed `POST /model/{id}/invoke`; families: Claude, Titan, Llama, Mistral, Cohere; all five stream and all five call tools (native on Claude/Cohere, JSON envelope on the other three) |
 
 A fourth wire format is a registration, not a core change: another plugin calls
 `RedmineSensei.register_protocol` and the name appears in the Protocol setting on
@@ -599,11 +599,11 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 
 ## Testing
 
-48 test files, verified on Redmine 7.0.3 / Rails 8.1.4 on three
+49 test files, verified on Redmine 7.0.3 / Rails 8.1.4 on three
 interpreters — Ruby 3.3.8, 3.4.8 and 4.0.1:
 
 ```
-544 runs, 1437 assertions, 0 failures, 0 errors, 0 skips
+560 runs, 1494 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh
