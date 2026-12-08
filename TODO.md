@@ -83,14 +83,14 @@ explains both blockers with the commands: a bundle missing the `test` group
 non-superuser role cannot create. It also states why CI hits neither.
 `db/schema.rb` is never edited.
 
-### 10. Sensei exposes no GraphQL types — by design
+### 10. Sensei exposes no GraphQL types — by design, and no dependency
 
 Redmine core has no GraphQL API and no GraphQL dependency; nothing here defines a
-resolver, type or schema. `redmine_openapi` (a separate plugin, installed on this
-instance) supplies GraphQL 2.6 through its own Gemfile, which Redmine's Gemfile
-picks up. Its query root is static — `currentUser`, `projects`, `issues` — so
-Sensei's proposals, runs, rules and audit entries are not reachable through
-GraphQL. Exposing them would mean adding types to `redmine_openapi`.
+resolver, type or schema, and nothing here requires another plugin to run. Sensei's
+machine surface is REST (`accept_api_auth` on every controller) and MCP
+(`POST /sensei_mcp`). GraphQL is out of scope, not delegated: a third-party plugin
+may describe Sensei's REST routes in its own document, but Sensei neither requires
+that plugin nor ships a type for it.
 
 Coexistence is verified: with both plugins loaded the suite was green (392 runs,
 969 assertions at the time of that run), 21 Sensei routes, 4 OpenAPI routes and 2 GraphQL routes register

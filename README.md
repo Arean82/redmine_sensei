@@ -765,8 +765,10 @@ and is tagged `vX.Y.Z` with the changelog heading as the message.
   ceiling, only the per-user question count for the Ask panel.
 - No in-process scheduler: the scheduled sweep needs cron or the button.
 - English is the only shipped locale (the UI is fully translatable).
-- No GraphQL types of its own: Redmine core has no GraphQL API. Reaching Sensei
-  over GraphQL means adding types to `redmine_openapi`, whose query root is static.
+- No GraphQL layer, and no dependency on one. Redmine core has no GraphQL API, and
+  Sensei installs and runs with no plugin beside it. Its machine surface is REST
+  (`accept_api_auth` on every controller) and MCP (`POST /sensei_mcp`); GraphQL is
+  out of scope rather than delegated.
 - Retrieval indexes attachment **text** only, up to 20 kB, for formats readable
   without a gem; a PDF, DOCX or image is skipped rather than parsed.
 - Titan tool calling on Bedrock is prompt-envelope emulation, because AWS offers no
