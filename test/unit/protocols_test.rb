@@ -17,8 +17,21 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
     assert_equal 'anthropic', RedmineSensei.protocol_name(settings('auto', 'https://api.anthropic.com/v1'))
     assert_equal 'gemini',
                  RedmineSensei.protocol_name(settings('auto', 'https://generativelanguage.googleapis.com/v1beta'))
+    assert_equal 'vertex',
+                 RedmineSensei.protocol_name(settings('auto', 'https://us-central1-aiplatform.googleapis.com/v1'))
+    assert_equal 'cohere', RedmineSensei.protocol_name(settings('auto', 'https://api.cohere.com'))
+    assert_equal 'bedrock',
+                 RedmineSensei.protocol_name(settings('auto', 'https://bedrock-runtime.us-east-1.amazonaws.com'))
     assert_equal 'openai', RedmineSensei.protocol_name(settings('auto', 'https://api.deepseek.com/v1'))
     assert_equal 'openai', RedmineSensei.protocol_name(settings('auto', 'http://localhost:11434/v1'))
+  end
+
+  def test_an_empty_protocol_detects_from_the_endpoint
+    assert_equal 'anthropic', RedmineSensei.protocol_name(settings('', 'https://api.anthropic.com/v1'))
+  end
+
+  def test_an_explicit_protocol_wins_over_detection
+    assert_equal 'openai', RedmineSensei.protocol_name(settings('openai', 'https://api.anthropic.com/v1'))
   end
 
   def test_an_explicit_protocol_wins_over_detection
@@ -362,7 +375,7 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
     assert_equal FakeAdapter, RedmineSensei.protocol(settings('fake'))
   end
 
-  def test_a_registered_host_is_detected_from_the_endpoint
+  def test_a_contributed_host_is_detected_from_the_endpoint
     RedmineSensei.register_protocol('fake', FakeAdapter)
     RedmineSensei.register_protocol_host('llm.example.org', 'fake')
 
@@ -371,11 +384,11 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
 
   def test_a_more_specific_host_wins
     RedmineSensei.register_protocol('fake', FakeAdapter)
-    RedmineSensei.register_protocol_host('example.org', 'openai')
+    RedmineSensei.register_protocol_host('example.org', 'cohere')
     RedmineSensei.register_protocol_host('llm.example.org', 'fake')
 
     assert_equal 'fake', RedmineSensei.protocol_name(settings('auto', 'https://llm.example.org/v1'))
-    assert_equal 'openai', RedmineSensei.protocol_name(settings('auto', 'https://api.example.org/v1'))
+    assert_equal 'cohere', RedmineSensei.protocol_name(settings('auto', 'https://api.example.org/v1'))
   end
 
   def test_an_incomplete_adapter_is_refused
@@ -384,6 +397,14 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
     end
 
     assert_includes error.message, 'missing'
+  end
+
+  def test_auto_cannot_be_registered_as_a_custom_protocol
+    error = assert_raises(RedmineSensei::Protocols::InvalidProtocol) do
+      RedmineSensei.register_protocol('auto', FakeAdapter)
+    end
+
+    assert_includes error.message, 'built in'
   end
 
   def test_a_built_in_name_cannot_be_replaced

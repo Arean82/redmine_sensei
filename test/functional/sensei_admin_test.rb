@@ -123,12 +123,20 @@ class SenseiAdminTest < ActionController::TestCase
     assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 0
   end
 
-  def test_aws_fields_are_visible_for_auto
+  def test_aws_fields_are_hidden_for_auto
     Setting['plugin_redmine_sensei'] = { 'protocol' => 'auto' }
     Setting.clear_cache
     get :plugin, :params => { :id => 'redmine_sensei' }
     assert_response :success
-    assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 0
+    assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 1
+  end
+
+  def test_aws_fields_are_hidden_when_no_protocol_is_stored
+    Setting['plugin_redmine_sensei'] = {}
+    Setting.clear_cache
+    get :plugin, :params => { :id => 'redmine_sensei' }
+    assert_response :success
+    assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 1
   end
 
   def test_saving_a_mode_change_records_an_audit_entry

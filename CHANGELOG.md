@@ -46,7 +46,7 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 
 ### Verified
 - Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
-  541 runs, 1428 assertions, 0 failures, 0 errors, 0 skips.
+  544 runs, 1437 assertions, 0 failures, 0 errors, 0 skips.
 
 ### Added
 

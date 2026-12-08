@@ -31,9 +31,9 @@
   <p>
     <label for="settings_protocol"><%= l(:label_sensei_protocol) %></label>
     <%= select_tag 'settings[protocol]',
-                   options_for_select([[l(:label_sensei_protocol_auto), 'auto']] +
+                   options_for_select([[l(:label_sensei_protocol_auto), RedmineSensei::Protocols::AUTO]] +
                                       RedmineSensei.protocol_names.map { |name| [l("sensei.protocol.#{name}", :default => name), name] },
-                                      settings['protocol'].presence || 'auto'),
+                                      settings['protocol'].presence || RedmineSensei::Protocols::AUTO),
                    :id => 'settings_protocol' %>
     <em class="info"><%= l(:label_sensei_protocol_info) %></em>
   </p>
@@ -50,11 +50,10 @@
     <em class="info"><%= l(:label_sensei_api_key_info) %></em>
   </p>
 
-  <%# Hidden until Bedrock is chosen: five AWS fields clutter the page for every
-      other provider. Auto keeps them visible because it may resolve to Bedrock
-      from the endpoint host. %>
+  <%# Hidden until Bedrock is chosen: the AWS fields belong to that provider and
+      nothing else, so auto does not show them either. %>
   <fieldset class="box" data-sensei-aws-fields
-            style="<%= 'display: none;' unless %w[bedrock auto].include?(settings['protocol'].to_s) %>">
+            style="<%= 'display: none;' unless settings['protocol'].to_s == 'bedrock' %>">
     <legend><%= l(:label_sensei_aws_legend) %></legend>
     <p>
       <label for="settings_aws_region"><%= l(:label_sensei_aws_region) %></label>

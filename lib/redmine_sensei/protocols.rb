@@ -15,6 +15,7 @@ module RedmineSensei
   module Protocols
     NAMES = %w[openai anthropic gemini cohere vertex bedrock].freeze
     AUTO = 'auto'.freeze
+    DEFAULT_PROTOCOL = AUTO
 
     # A protocol adapter must provide these; anything it cannot do it says so
     # through the supports_* predicates rather than failing at request time.
@@ -34,7 +35,7 @@ module RedmineSensei
     def register(name, adapter)
       key = name.to_s.strip
       raise InvalidProtocol, 'a protocol needs a name' if key.empty?
-      raise InvalidProtocol, "#{key} is built in" if NAMES.include?(key)
+      raise InvalidProtocol, "#{key} is built in" if NAMES.include?(key) || key == AUTO
 
       missing = REQUIRED_METHODS.reject { |method_name| adapter.respond_to?(method_name) }
       unless missing.empty?
@@ -77,11 +78,11 @@ module RedmineSensei
       names.include?(name.to_s)
     end
 
-    # Explicit setting wins; otherwise the endpoint host decides, because an
-    # operator pasting api.anthropic.com clearly means Anthropic and should not
-    # have to know about a protocol setting to get it right.
+    # Explicit setting wins; auto asks the endpoint host, because an operator
+    # pasting api.anthropic.com clearly means Anthropic.
     def for(settings)
-      name = (settings['protocol'].to_s.strip.empty? ? AUTO : settings['protocol'].to_s.strip)
+      name = settings['protocol'].to_s.strip
+      name = AUTO if name.empty?
       name = detect(settings['endpoint'].to_s) if name == AUTO
       adapter(name)
     end
@@ -97,11 +98,11 @@ module RedmineSensei
       end
     end
 
+    # Contributed hosts win, longest match first, so a specific host beats a
+    # broader one another plugin registered. Then the built-in hosts.
     def detect(endpoint)
       url = endpoint.to_s.downcase
 
-      # Contributed hosts win, longest match first, so a specific host beats a
-      # broader one another plugin registered.
       matched = hosts.keys.select { |host| url.include?(host) }.max_by(&:length)
       return hosts[matched] if matched
 

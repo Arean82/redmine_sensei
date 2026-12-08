@@ -603,7 +603,7 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 interpreters — Ruby 3.3.8, 3.4.8 and 4.0.1:
 
 ```
-541 runs, 1428 assertions, 0 failures, 0 errors, 0 skips
+544 runs, 1437 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh

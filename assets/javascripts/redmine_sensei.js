@@ -103,8 +103,7 @@
     if (!select || !box) { return; }
 
     function refresh() {
-      var value = select.value;
-      box.style.display = (value === 'bedrock' || value === 'auto') ? '' : 'none';
+      box.style.display = select.value === 'bedrock' ? '' : 'none';
     }
 
     select.addEventListener('change', refresh);
