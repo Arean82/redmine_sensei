@@ -129,6 +129,13 @@
 
       <p data-sensei-bedrock-envelope-row
          style="<%= 'display: none;' unless settings['protocol'].to_s == 'bedrock' %>">
+        <label for="settings_bedrock_converse_tools"><%= l(:label_sensei_bedrock_converse_tools) %></label>
+        <%= check_box_tag 'settings[bedrock_converse_tools]', '1', settings['bedrock_converse_tools'].to_s != '0' %>
+        <em class="info"><%= l(:label_sensei_bedrock_converse_tools_info) %></em>
+      </p>
+
+      <p data-sensei-bedrock-envelope-row
+         style="<%= 'display: none;' unless settings['protocol'].to_s == 'bedrock' %>">
         <label for="settings_bedrock_envelope_tools"><%= l(:label_sensei_bedrock_envelope_tools) %></label>
         <%= check_box_tag 'settings[bedrock_envelope_tools]', '1', settings['bedrock_envelope_tools'].to_s != '0' %>
         <em class="info"><%= l(:label_sensei_bedrock_envelope_tools_info) %></em>
@@ -195,6 +202,12 @@
         <label for="settings_max_pending_proposals"><%= l(:label_sensei_max_pending_proposals) %></label>
         <%= text_field_tag 'settings[max_pending_proposals]', settings['max_pending_proposals'], :size => 5 %>
         <em class="info"><%= l(:label_sensei_max_pending_proposals_info) %></em>
+      </p>
+
+      <p>
+        <label for="settings_store_prompts"><%= l(:label_sensei_store_prompts) %></label>
+        <%= check_box_tag 'settings[store_prompts]', '1', settings['store_prompts'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_store_prompts_info) %></em>
       </p>
 
       <p>
@@ -313,6 +326,13 @@
         <%= check_box_tag 'settings[mcp_enabled]', '1', settings['mcp_enabled'].to_s == '1' %>
         <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
       </p>
+
+      <p>
+        <label for="settings_mcp_instructions"><%= l(:label_sensei_mcp_instructions) %></label>
+        <%= text_area_tag 'settings[mcp_instructions]', settings['mcp_instructions'],
+                          :rows => 4, :cols => 70 %>
+        <em class="info"><%= l(:label_sensei_mcp_instructions_info) %></em>
+      </p>
       <hr />
       <%# Client side: Sensei consuming another MCP server's tools. Its own switch,
           because exposing an endpoint and calling someone else's are separate
@@ -353,6 +373,11 @@
           <%= check_box_tag 'settings[mcp_client_read_only]', '1', settings['mcp_client_read_only'].to_s != '0' %>
           <em class="info"><%= l(:label_sensei_mcp_client_read_only_info) %></em>
         </p>
+        <p>
+          <label for="settings_mcp_client_servers"><%= l(:label_sensei_mcp_client_servers) %></label>
+          <%= text_area_tag 'settings[mcp_client_servers]', settings['mcp_client_servers'], :rows => 4, :cols => 60, :placeholder => '[{"url":"https://mcp.example.com/mcp","token":"","prefix":"ext__","enabled":true}]' %>
+          <em class="info"><%= l(:label_sensei_mcp_client_servers_info) %></em>
+        </p>
       </fieldset>
     </div>
   </div>
@@ -375,6 +400,12 @@
         <label for="settings_user_daily_call_limit"><%= l(:label_sensei_user_daily_call_limit) %></label>
         <%= text_field_tag 'settings[user_daily_call_limit]', settings['user_daily_call_limit'], :size => 6 %>
         <em class="info"><%= l(:label_sensei_user_daily_call_limit_info) %></em>
+      </p>
+
+      <p>
+        <label for="settings_scheduled_batch_limit"><%= l(:label_sensei_scheduled_batch_limit) %></label>
+        <%= text_field_tag 'settings[scheduled_batch_limit]', settings['scheduled_batch_limit'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_scheduled_batch_limit_info) %></em>
       </p>
 
       <p>

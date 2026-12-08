@@ -23,7 +23,8 @@
     <p class="sensei-bulk-actions">
       <%= select_tag 'operation',
                      options_for_select([[l(:button_sensei_approve), 'approve'],
-                                         [l(:button_sensei_reject), 'reject']]) %>
+                                         [l(:button_sensei_reject), 'reject'],
+                                         [l(:button_sensei_revert), 'revert']]) %>
       <%= submit_tag l(:button_sensei_apply_selected),
                      :data => { :confirm => l(:confirm_sensei_bulk), :sensei_bulk_submit => true } %>
       <span class="sensei-count">(<strong data-sensei-bulk-count>0</strong>)</span>

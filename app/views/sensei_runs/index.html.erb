@@ -74,6 +74,12 @@
           <td><%= run.latency_ms ? "#{run.latency_ms} ms" : '-' %></td>
           <td><%= run.error_message.present? ? truncate(run.error_message, :length => 120) : '' %></td>
           <td>
+            <% if run.prompt_text.present? %>
+              <details class="sensei-prompt">
+                <summary><%= l(:label_sensei_prompt_archived) %></summary>
+                <pre><%= h(run.prompt_text) %></pre>
+              </details>
+            <% end %>
             <% rows = run.decision_rows %>
             <% if rows.empty? %>
               -

@@ -187,10 +187,18 @@ both paths go through the same services.
   `sensei_usages`. Indexing never runs in the background: it is a command, so an
   administrator decides when the spend happens.
 
-There are daily call and token budgets (`RedmineSensei::Budget`), plugin-wide and
-per rule, counted from `sensei_runs`. They are allowances per plugin or per rule,
-not per project or per user, so a per-project ceiling still belongs to the
-provider account.
+There are daily call and token budgets (`RedmineSensei::Budget`) at three levels —
+plugin-wide, per project (`sensei_project_budgets`) and per rule — all counted from
+`sensei_runs` and checked narrowest-first, so the skip message names the ceiling
+that fired. A project row with both numbers at 0 is not a ceiling; a project with no
+row inherits the plugin budget. There is no per-user *spend* ceiling: the per-user
+limit counts Ask-panel questions, completions and health summaries through
+`sensei_usages`, not tokens.
+
+Prompt archiving is off by default. When **Archive the prompt on every run** is
+enabled, the exact message list is stored on `sensei_runs.prompt_text` (capped at
+64 000 characters) and is deleted with the run by prune. That column holds issue
+text verbatim, so a database dump carries issue content in a second place.
 
 ## Reporting a vulnerability
 

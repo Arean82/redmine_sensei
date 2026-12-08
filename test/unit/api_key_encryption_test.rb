@@ -112,6 +112,54 @@ class SenseiApiKeyEncryptionTest < ActionController::TestCase
     assert_equal 'sk-plain', RedmineSensei.decrypt_api_key('sk-plain')
   end
 
+  # The extra-server list is JSON with a token per entry, so one field can hold
+  # several secrets. They are encrypted individually on save.
+  def test_tokens_inside_the_additional_server_list_are_encrypted
+    post :plugin, :params => {
+      :id => 'redmine_sensei',
+      :settings => {
+        :endpoint => 'https://api.example.com/v1',
+        :mcp_client_enabled => '1',
+        :mcp_client_servers => '[{"url":"https://mcp.example.com/mcp","token":"sekrit-one"},' \
+                               '{"url":"https://two.example.com/mcp","token":"sekrit-two"}]'
+      }
+    }
+
+    raw = RedmineSensei.stored_settings['mcp_client_servers'].to_s
+    refute_includes raw, 'sekrit-one'
+    refute_includes raw, 'sekrit-two'
+
+    entries = JSON.parse(raw)
+    assert_equal 2, entries.size
+    entries.each do |entry|
+      assert RedmineSensei.encrypted_api_key?(entry['token'])
+    end
+    assert_equal %w[sekrit-one sekrit-two], entries.map { |e| RedmineSensei.decrypt_api_key(e['token']) }
+  end
+
+  def test_an_unparsable_server_list_is_stored_as_typed
+    post :plugin, :params => {
+      :id => 'redmine_sensei',
+      :settings => { :endpoint => 'https://api.example.com/v1', :mcp_client_servers => 'not json {{{' }
+    }
+
+    assert_equal 'not json {{{', RedmineSensei.stored_settings['mcp_client_servers'].to_s
+  end
+
+  def test_an_already_encrypted_server_token_is_not_encrypted_twice
+    encrypted = RedmineSensei.encrypt_api_key('sekrit-three')
+    post :plugin, :params => {
+      :id => 'redmine_sensei',
+      :settings => { :endpoint => 'https://api.example.com/v1',
+                     :mcp_client_servers => JSON.generate([{ 'url' => 'https://mcp.example.com/mcp',
+                                                             'token' => encrypted }]) }
+    }
+
+    stored = JSON.parse(RedmineSensei.stored_settings['mcp_client_servers'].to_s).first['token']
+    assert_equal encrypted, stored
+    assert_equal 'sekrit-three', RedmineSensei.decrypt_api_key(stored)
+  end
+
   # A rotated secret cannot decrypt old rows; the readers must degrade to "no
   # key" rather than raise or send garbage.
   def test_a_value_that_cannot_be_decrypted_reads_as_empty

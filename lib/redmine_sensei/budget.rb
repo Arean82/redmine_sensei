@@ -16,16 +16,24 @@ module RedmineSensei
 
     COUNTED_STATUSES = %w[running succeeded failed].freeze
 
-    def self.check(rule, now: Time.current)
-      new(rule, :now => now).check
+    def self.check(rule, project: nil, now: Time.current)
+      new(rule, :project => project, :now => now).check
     end
 
-    def initialize(rule, now: Time.current)
+    def initialize(rule, project: nil, now: Time.current)
       @rule = rule
+      @project = project
       @now = now
     end
 
+    # Three ceilings, checked narrowest-first so the message names the limit that
+    # actually stopped the run: the project's own budget, then the rule's, then the
+    # plugin's. The rule and plugin share one calculation because a rule limit of 0
+    # defers to the plugin one.
     def check
+      project_outcome = check_project
+      return project_outcome unless project_outcome.allowed?
+
       return Outcome.new(true, nil) if rule.nil?
 
       call_limit, token_limit = limits
@@ -43,7 +51,33 @@ module RedmineSensei
 
     private
 
-    attr_reader :rule, :now
+    attr_reader :rule, :project, :now
+
+    def check_project
+      budget = SenseiProjectBudget.for(project)
+      return Outcome.new(true, nil) if budget.nil? || !budget.active?
+
+      calls = project_scope.count
+      tokens = project_scope.sum('COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)').to_i
+
+      call_limit = budget.daily_call_limit.to_i
+      token_limit = budget.daily_token_limit.to_i
+
+      if call_limit.positive? && calls >= call_limit
+        return Outcome.new(false, "project daily call limit reached (#{calls}/#{call_limit})")
+      end
+      if token_limit.positive? && tokens >= token_limit
+        return Outcome.new(false, "project daily token limit reached (#{tokens}/#{token_limit})")
+      end
+
+      Outcome.new(true, nil)
+    end
+
+    def project_scope
+      SenseiRun.where(:created_at => window)
+               .where(:status => COUNTED_STATUSES)
+               .where(:project_id => project.is_a?(Integer) ? project : project.id)
+    end
 
     # A rule limit of its own wins; 0 falls back to the plugin-wide setting.
     def limits

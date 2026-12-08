@@ -93,7 +93,11 @@ module RedmineSensei
     def chat_stream(messages, model: nil, tools: nil, &block)
       ensure_configured!
       chosen = model.presence || self.model
-      stream_target = protocol.respond_to?(:stream_url) ? protocol.stream_url(endpoint, chosen) : protocol.url(endpoint, chosen)
+      stream_target = if protocol.respond_to?(:stream_url)
+                        protocol.stream_url(endpoint, chosen)
+                      else
+                        target_for(chosen, tools, :stream => true)
+                      end
       uri = URI.parse(stream_target)
       ensure_supported_scheme!(uri)
 
@@ -189,7 +193,7 @@ module RedmineSensei
     def perform(messages, model_name, schema, tools = nil)
       # The adapter owns the path, and Gemini puts the model in it, so the target
       # URL cannot be built from the stored endpoint alone.
-      uri = URI.parse(protocol.url(endpoint, model_name))
+      uri = URI.parse(target_for(model_name, tools))
       ensure_supported_scheme!(uri)
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -210,6 +214,17 @@ module RedmineSensei
     rescue Timeout::Error, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::EADDRNOTAVAIL,
            SocketError, OpenSSL::SSL::SSLError, EOFError, IOError => e
       raise TransportError, "#{e.class}: #{e.message}"
+    end
+
+    # A protocol may pick its own path per request — Bedrock uses /converse when
+    # tools are present and /invoke otherwise — so the client asks when the adapter
+    # offers the choice and falls back to the single static URL when it does not.
+    def target_for(model_name, tools, stream: false)
+      if protocol.respond_to?(:request_target)
+        protocol.request_target(endpoint, model_name, tools, :stream => stream)
+      else
+        protocol.url(endpoint, model_name)
+      end
     end
 
     def ensure_configured!

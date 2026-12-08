@@ -15,17 +15,19 @@ module RedmineSensei
       @rule = rule
       @issue = issue
       @client = client || LlmClient.new
+      @archived_prompts = []
     end
 
     def call
-      run = SenseiRun.create!(:rule => rule, :issue => issue, :status => 'running')
+      run = SenseiRun.create!(:rule => rule, :issue => issue, :project_id => target_project&.id,
+                              :status => 'running')
 
       if pending_limit_reached?
         run.update!(:status => 'skipped', :error_message => 'pending proposal limit reached for this issue')
         return nil
       end
 
-      budget = Budget.check(rule)
+      budget = Budget.check(rule, :project => target_project)
       unless budget.allowed?
         run.update!(:status => 'skipped', :error_message => budget.reason)
         return nil
@@ -45,12 +47,46 @@ module RedmineSensei
         :latency_ms => response.latency_ms,
         :details => invocations.empty? ? {} : { :tools => invocations }
       )
+      archive(run)
 
       store(run, response)
     rescue LlmClient::Error => e
       Rails.logger.warn("redmine_sensei: rule #{rule.id} issue #{issue.id} failed: #{e.class}: #{e.message}")
       run&.update!(:status => 'failed', :error_message => e.message)
       nil
+    end
+
+    # The project whose budget applies: the issue's project for an issue rule, the
+    # project itself for a project rule. nil only for a rule with no project and an
+    # issue that has none, which cannot happen in Redmine.
+    def target_project
+      return rule.project if rule.respond_to?(:target_type) && rule.target_type.to_s == 'project'
+
+      issue&.project || rule.project
+    end
+
+    # Opt-in prompt archive. Capped, because the column is the largest thing this
+    # plugin writes and an unbounded blob in a run row is a database problem, not an
+    # audit trail. Prune deletes it with the run.
+    PROMPT_ARCHIVE_LIMIT = 64_000
+
+    def archive(run)
+      return unless RedmineSensei.store_prompts?
+      return if @archived_prompts.empty?
+
+      text = JSON.generate(@archived_prompts)
+      text = text[0, PROMPT_ARCHIVE_LIMIT] if text.length > PROMPT_ARCHIVE_LIMIT
+      run.update_columns(:prompt_text => text)
+    rescue StandardError => e
+      Rails.logger.warn("redmine_sensei: could not archive the prompt: #{e.class}: #{e.message}")
+    end
+
+    # Single funnel for every provider call the analysis makes, so the archive sees
+    # the real messages — including a worker's own prompt and the tool loop's — and
+    # a caller cannot forget to record one.
+    def chat(messages, **options)
+      @archived_prompts << messages if RedmineSensei.store_prompts?
+      client.chat(messages, **options)
     end
 
     # Messages are built from the rule and a snapshot of the issue. Reference
@@ -167,7 +203,7 @@ module RedmineSensei
       return nil unless RedmineSensei.self_critique?
       return nil if result.accepted.empty?
 
-      response = client.chat(critique_messages(parsed, result),
+      response = chat(critique_messages(parsed, result),
                              model: routed_model, fallback_model: fallback_model)
       reviewed = JsonReader.extract_object(response.content)
       keep = reviewed && reviewed['keep']
@@ -488,7 +524,7 @@ module RedmineSensei
       end
 
       tools = usable_tools
-      return [client.chat(messages, :model => routed_model,
+      return [chat(messages, :model => routed_model,
                                    :fallback_model => fallback_model,
                                    :schema => response_schema), []] if tools.empty?
 

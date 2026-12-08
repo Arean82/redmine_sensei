@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'json'
+
 module RedmineSensei
   # Redmine saves plugin settings generically, with no callback a plugin can
   # subscribe to, so the mode change is observed here: the previous value is read
@@ -38,6 +40,12 @@ module RedmineSensei
 
         updates[field] = RedmineSensei.encrypt_api_key(value)
       end
+      # The extra-server list is JSON, so its tokens are encrypted per entry rather
+      # than as one string. Left alone when the list does not parse: the
+      # administrator keeps the text they typed and can fix it.
+      servers = sensei_encrypt_json_tokens(stored['mcp_client_servers'].to_s)
+      updates['mcp_client_servers'] = servers if servers
+
       return if updates.empty?
 
       Setting['plugin_redmine_sensei'] = stored.merge(updates)
@@ -46,6 +54,31 @@ module RedmineSensei
       # A failure here must never cost the administrator the save they made; the
       # key stays readable, which is what the plugin did before this existed.
       Rails.logger.warn("redmine_sensei: could not encrypt the stored key: #{e.class}: #{e.message}")
+    end
+
+    # Returns the re-serialised list, or nil when there is nothing to change.
+    def sensei_encrypt_json_tokens(raw)
+      text = raw.to_s.strip
+      return nil if text.empty?
+
+      list = begin
+        JSON.parse(text)
+      rescue StandardError
+        return nil
+      end
+      return nil unless list.is_a?(Array)
+
+      changed = false
+      list.each do |entry|
+        next unless entry.is_a?(Hash)
+
+        token = entry['token'].to_s.strip
+        next if token.empty? || RedmineSensei.encrypted_api_key?(token)
+
+        entry['token'] = RedmineSensei.encrypt_api_key(token)
+        changed = true
+      end
+      changed ? JSON.generate(list) : nil
     end
 
     # nil means "not a Sensei save", which is what stops the audit from firing on

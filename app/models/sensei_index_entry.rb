@@ -4,7 +4,7 @@
 # caches issue vectors for duplicate detection: this table spans content types
 # and carries the title and snippet a search result needs to be readable.
 class SenseiIndexEntry < ActiveRecord::Base
-  KINDS = %w[issue comment wiki].freeze
+  KINDS = %w[issue comment wiki attachment].freeze
 
   validates :kind, :presence => true, :inclusion => { :in => KINDS }
   validates :record_id, :presence => true

@@ -132,6 +132,17 @@ class SenseiAdminTest < ActionController::TestCase
     assert_select 'div[data-sensei-not-configured]', 0
   end
 
+  def test_every_setting_that_the_code_reads_has_a_form_control
+    enable_sensei
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    # These two used to be console-only, which meant the manual had to describe a
+    # setting no screen showed.
+    assert_select 'input[name="settings[scheduled_batch_limit]"]'
+    assert_select 'textarea[name="settings[mcp_instructions]"]'
+  end
+
   def test_prune_controls_are_on_the_settings_page
     get :plugin, :params => { :id => 'redmine_sensei' }
 

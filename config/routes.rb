@@ -19,6 +19,9 @@ end
 
 get 'projects/:project_id/sensei_search', :to => 'sensei_search#index', :as => 'project_sensei_search'
 
+get   'projects/:project_id/sensei_budget', :to => 'sensei_project_budgets#show', :as => 'project_sensei_budget'
+patch 'projects/:project_id/sensei_budget', :to => 'sensei_project_budgets#update'
+
 get  'projects/:project_id/sensei_chat', :to => 'sensei_chat#show', :as => 'project_sensei_chat'
 post 'projects/:project_id/sensei_chat', :to => 'sensei_chat#create'
 # Server-sent events. A separate path, so the JSON and HTML contracts of the

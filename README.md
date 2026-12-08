@@ -226,7 +226,7 @@ component, data-model and failure-mode reference:
 | --- | --- |
 | REST API | Proposals: list, show, approve, reject, revert, bulk; analysis trigger; model list; retrieval search; Ask panel (AI-first only) |
 | MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` and attachment `resources/list` / `resources/read` (off by default). Auth: Redmine API key, or an OAuth2 bearer token from `POST /sensei_mcp/token` after dynamic client registration at `POST /sensei_mcp/register`. `initialize` returns the live `instructions` from the settings |
-| MCP client | Administration → **MCP servers**: any number of external servers, each streamable HTTP or stdio, with its own prefix, token, cache lifetime, timeout and instructions. Discovered tools are registered read-only as `<prefix><tool>` (off until a server is added) |
+| MCP client | Administration → **MCP servers**: any number of external servers, each streamable HTTP or stdio, with its own prefix, token, cache lifetime, timeout and instructions. A JSON list on the MCP tab adds more for installations without the admin page — the two are combined, never one replacing the other. Discovered tools are registered read-only as `<prefix><tool>` (off until a server is added) |
 | Context providers | Other plugins can append prompt context via `RedmineSensei.register_context_provider` |
 | Provider key | Database setting or `REDMINE_SENSEI_API_KEY`, the environment taking precedence |
 
@@ -352,6 +352,9 @@ a notice, not a lock.
 | Max tool calls | 4 | Upper bound on tool round trips inside one analysis |
 | Tool timeout | 5 s | A tool that runs longer is killed and the run records the timeout |
 | Per-user daily questions | 0 (off) | Ask-panel questions per person per day, counted in `sensei_usages` |
+| Archive the prompt on every run | off | Stores the exact message list on `sensei_runs.prompt_text`, capped at 64 000 characters, shown collapsed on the runs screen and deleted with the run by prune. Off: it is the largest and most sensitive column the plugin writes |
+| Bedrock Converse tool calling | on | Sends Llama and Mistral tool requests to `/converse` with a standard `toolConfig`. Off falls back to the JSON envelope for a model id that rejects it |
+| Bedrock JSON-envelope tool calling | on | The fallback, used by Titan (no tool use in AWS) and by Llama/Mistral with Converse off |
 
 Prefer the environment variable for the key: Redmine stores settings in the
 database, where they end up in dumps and backups.
@@ -399,6 +402,7 @@ grant permissions to roles (*Administration → Roles and permissions*):
 | `run_sensei_analysis` | Project | *Analyze now* and the API analysis trigger |
 | `use_sensei_chat` | Project | The Ask panel, its stream and inline completion — separate from review, so a project can allow automation without letting anyone talk to the assistant. Skill test invocation stays administrator-only |
 | `view_sensei_reports` | Project | The project health report |
+| `manage_sensei_budget` | Project | The project's daily call and token ceiling (Project menu → **Sensei budget**) |
 | Rule management | Global | Administrators only: a rule decides which fields any project's issues may change |
 
 The cross-project proposal list is administrator-only, because Redmine's
@@ -432,7 +436,7 @@ Sensei speaks **six wire formats**, chosen by the **Protocol** setting:
 | Google Gemini (native) | `POST {endpoint}/models/{model}:generateContent`, `x-goog-api-key` |
 | Cohere (native) | `POST {endpoint}/v2/chat`, `Authorization: Bearer` |
 | Google Vertex AI | Gemini's body at `…/publishers/google/models/{model}:generateContent`, OAuth bearer token; embeddings via `:predict` |
-| AWS Bedrock | SigV4-signed `POST /model/{id}/invoke`; families: Claude, Titan, Llama, Mistral, Cohere; all five stream and all five call tools (native on Claude/Cohere, JSON envelope on the other three) |
+| AWS Bedrock | SigV4-signed; families: Claude, Titan, Llama, Mistral, Cohere. Claude and Cohere declare tools in their own `invoke` body, Llama and Mistral use the native **Converse** `toolConfig`, Titan keeps the JSON envelope because AWS offers no tool use for it. All five stream (streaming always uses `invoke-with-response-stream`). AWS credentials have their own settings block; `REDMINE_SENSEI_AWS_*` wins |
 
 A fourth wire format is a registration, not a core change: another plugin calls
 `RedmineSensei.register_protocol` and the name appears in the Protocol setting on
@@ -557,9 +561,9 @@ refused with JSON, never a login redirect.
 | --- | --- |
 | Queue | Analysis runs in `RedmineSensei::AnalyzeIssueJob` on the default queue; a worker must be running |
 | Scheduled sweep | `redmine_sensei:triage` queues `ScheduledSweepJob`; cron it. `LIMIT` caps analyses per run |
-| Budgets | Counted from `sensei_runs` for the current day; exceeding a limit records a skipped run and spends nothing |
+| Budgets | Counted from `sensei_runs` for the current day, at three levels — plugin, project, rule — checked narrowest-first; exceeding a limit records a skipped run and spends nothing |
 | Retention | `redmine_sensei:prune` or **Prune now**; applied proposals are never deleted |
-| Diagnostics | `redmine_sensei:stats`; the runs page shows per-field outcomes |
+| Diagnostics | `redmine_sensei:stats`; the runs page shows per-field outcomes, and the archived prompt when `store_prompts` is on |
 | Translations | `redmine_sensei:locales LOCALE=<code> VERBOSE=1` |
 | Logging | Lines are prefixed `redmine_sensei:`; keys are never logged |
 
@@ -613,11 +617,11 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 
 ## Testing
 
-49 test files, verified on Redmine 7.0.3 / Rails 8.1.4 on three
+58 test files, verified on Redmine 7.0.3 / Rails 8.1.4 on three
 interpreters — Ruby 3.3.8, 3.4.8 and 4.0.1:
 
 ```
-613 runs, 1688 assertions, 0 failures, 0 errors, 0 skips
+648 runs, 1793 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh
@@ -719,10 +723,12 @@ the project shown is the disposable `sensei-demo` sample.
 ## Demo data for screenshots
 
 `script/sensei_demo_data.rb` creates a marked sample project — `sensei-demo`, three
-issues, one rule, one pending proposal and three runs — so screenshots and manual
-walkthroughs show real rows instead of empty tables. Everything it creates carries
-the same `sensei-demo` token, and the removal deletes exactly what the seeding
-created, including the demo role it adds for the screenshot account.
+issues, one rule, one pending proposal, three runs and two external MCP servers — so
+screenshots and manual walkthroughs show real rows instead of empty tables.
+Everything it creates carries the same `sensei-demo` token, and the removal deletes
+exactly what the seeding created, including the demo role it adds for the screenshot
+account. The two MCP servers are disabled, so a demo instance never tries to reach a
+host that does not exist.
 
 ```sh
 # add
@@ -733,8 +739,8 @@ bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb remove
 ```
 
 Both commands are idempotent: `add` calls the removal first, so running it twice
-leaves one copy. It never touches usage counters, audit rows of real proposals, or
-any other project. Use `RAILS_ENV=production` when the instance you are
+leaves one copy. It never touches usage counters, audit rows of real proposals, the
+plugin settings, or any other project. Use `RAILS_ENV=production` when the instance you are
 photographing runs in production mode.
 
 ## Versioning and releases
@@ -749,14 +755,26 @@ and is tagged `vX.Y.Z` with the changelog heading as the message.
 
 ## Limitations
 
-- Issues only. Wikis, projects and time entries are not analysed.
+- Issues only for proposals. Wikis, projects and time entries are not analysed —
+  except a project-target rule, which proposes project name, description and project
+  custom fields with mandatory review.
 - Issue custom fields only: project, user and time-entry custom fields are not
   addressable.
 - One provider configuration for the whole instance.
-- No per-project budget or per-user quota; budgets are per plugin or per rule.
+- Budgets are per plugin, per project or per rule; there is no per-user *spend*
+  ceiling, only the per-user question count for the Ask panel.
 - No in-process scheduler: the scheduled sweep needs cron or the button.
 - English is the only shipped locale (the UI is fully translatable).
-- No GraphQL layer: Redmine has no GraphQL API.
+- No GraphQL types of its own: Redmine core has no GraphQL API. Reaching Sensei
+  over GraphQL means adding types to `redmine_openapi`, whose query root is static.
+- Retrieval indexes attachment **text** only, up to 20 kB, for formats readable
+  without a gem; a PDF, DOCX or image is skipped rather than parsed.
+- Titan tool calling on Bedrock is prompt-envelope emulation, because AWS offers no
+  tool use for Titan Text. Llama and Mistral use the native Converse contract.
+- Native Anthropic has no embeddings endpoint, so retrieval and semantic context are
+  unavailable on that protocol.
+- Prompts are stored only when **Archive the prompt on every run** is on; otherwise
+  only field decisions and token counts are kept.
 - Uninstalling drops the audit trail with the tables (export first).
 
 ## Support

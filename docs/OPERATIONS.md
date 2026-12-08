@@ -88,6 +88,36 @@ issue the rule touched in the last `cooldown_days`. Schedule the sweep from cron
 applies. The **Run scheduled sweep now** button on the rules page queues the same
 job, which is enough to prove the pipeline before adding cron.
 
+## Project budgets
+
+A project can carry its own daily ceiling at **Project menu → Sensei budget**, under
+the `manage_sensei_budget` permission. `Budget` checks it first, then the rule and
+plugin limits, so the skip message names the ceiling that actually fired.
+
+| State | Effect |
+| --- | --- |
+| No row for the project | Inherits the plugin budget, exactly as before the feature existed |
+| Row with both numbers 0 | Same as no row — an empty row is not an allow-all |
+| Row with a call or token number | That project is capped, and only that project |
+
+The page shows today's calls and tokens from the same `sensei_runs` rows the gate
+counts, so it cannot disagree with it. Rows live in `sensei_project_budgets` and go
+with the project when it is deleted.
+
+## Prompt archive
+
+Off by default. With **Archive the prompt on every run** on, the exact message list
+sent to the provider is stored in `sensei_runs.prompt_text`, capped at 64 000
+characters, shown collapsed on the runs screen, and deleted with the run by
+`redmine_sensei:prune`.
+
+| Consideration | Detail |
+| --- | --- |
+| Sensitivity | Holds issue text verbatim, so a database dump carries issue content in a second place |
+| Growth | Bounded by the cap per run and by `retention_days` overall |
+| Coverage | Every provider call in an analysis, including a multi-agent worker's own prompt and the tool loop's turns |
+| Read path | `Prune` needs no change: the column goes with the row |
+
 ## Retention
 
 Two ways to run the same job:
@@ -233,5 +263,16 @@ Dropping the tables discards the audit trail. Export `sensei_proposals` and
 
 ## Backup
 
-The plugin adds four tables to the Redmine database. A normal database backup is
-enough; there are no files to back up.
+The plugin adds fifteen tables to the Redmine database — proposals, runs, audit
+entries, rules, skills, skill enablement, the retrieval index, embedding cache, chat
+history, usage counters, MCP servers, MCP clients and access tokens, and project
+budgets. A normal database backup is enough; there are no files to back up.
+
+Two consequences worth knowing:
+
+- Stored secrets are encrypted with a key derived from `secret_key_base`. A restore
+  into an installation with a different `secret_key_base` cannot decrypt them: re-enter
+  the keys, or move them to `REDMINE_SENSEI_*` environment variables, which are
+  unaffected.
+- With **Archive the prompt on every run** on, `sensei_runs.prompt_text` holds issue
+  text verbatim, so that dump carries issue content as well as proposal content.

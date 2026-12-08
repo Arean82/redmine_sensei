@@ -12,6 +12,16 @@ class SenseiRunsControllerTest < ActionController::TestCase
                       :error_message => 'provider returned HTTP 500')
   end
 
+  def test_the_archived_prompt_is_shown_only_when_it_was_stored
+    get :index
+    assert_select 'details.sensei-prompt', 0
+
+    SenseiRun.where(:rule_id => @rule.id).update_all(:prompt_text => '[["user","hi"]]')
+    get :index
+    assert_select 'details.sensei-prompt', 1
+    assert_select 'details.sensei-prompt pre'
+  end
+
   def test_index_renders_for_admin
     get :index
     assert_response :success

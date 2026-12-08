@@ -100,8 +100,8 @@ namespace :redmine_sensei do
 
     projects.each do |project|
       counts = RedmineSensei::Retriever.new.index!(:project => project, :identity => User.current)
-      puts format('%-30s issues=%d comments=%d wiki=%d', project.identifier,
-                  counts[:issue], counts[:comment], counts[:wiki])
+      puts format('%-30s issues=%d comments=%d wiki=%d attachments=%d', project.identifier,
+                  counts[:issue], counts[:comment], counts[:wiki], counts[:attachment])
     end
   end
 

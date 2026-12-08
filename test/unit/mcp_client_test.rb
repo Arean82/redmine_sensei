@@ -24,6 +24,71 @@ class SenseiMcpClientTest < ActiveSupport::TestCase
     Setting.clear_cache
   end
 
+  # The settings form carries an optional JSON list so an installation that
+  # cannot reach the admin page can still declare several servers.
+  def settings_with_servers(json, enabled: true)
+    Setting['plugin_redmine_sensei'] = { 'mcp_client_enabled' => (enabled ? '1' : '0'),
+                                         'mcp_client_servers' => json }
+    Setting.clear_cache
+  end
+
+  def test_servers_from_the_settings_json_are_used
+    settings_with_servers('[{"url":"https://one.example.com/mcp","prefix":"one_"},' \
+                          '{"url":"https://two.example.com/mcp","prefix":"two_","token":"t2"}]')
+
+    list = RedmineSensei::McpClient.servers
+    assert_equal 2, list.size
+    assert_equal %w[https://one.example.com/mcp https://two.example.com/mcp], list.map(&:url)
+    assert_equal %w[one_ two_], list.map(&:prefix)
+    assert_equal 't2', list.last.token
+  end
+
+  def test_settings_servers_are_added_to_the_rows_not_replacing_them
+    server
+    settings_with_servers('[{"url":"https://extra.example.com/mcp","prefix":"extra_"}]')
+
+    list = RedmineSensei::McpClient.servers
+    assert_equal 2, list.size
+    assert_includes list.map(&:name), 'remote'
+    assert_includes list.map(&:url), 'https://extra.example.com/mcp'
+  end
+
+  def test_settings_servers_are_ignored_while_the_client_switch_is_off
+    settings_with_servers('[{"url":"https://one.example.com/mcp"}]', :enabled => false)
+
+    assert_empty RedmineSensei::McpClient.servers
+  end
+
+  def test_invalid_json_is_ignored_rather_than_raising
+    settings_with_servers('not json at all {{{')
+
+    assert_empty RedmineSensei::McpClient.servers
+  end
+
+  def test_a_bad_entry_does_not_hide_the_others
+    settings_with_servers('[{"nothing":true},{"url":"https://ok.example.com/mcp"}]')
+
+    list = RedmineSensei::McpClient.servers
+    assert_equal 1, list.size
+    assert_equal 'https://ok.example.com/mcp', list.first.url
+  end
+
+  def test_disabled_and_incomplete_entries_are_skipped
+    settings_with_servers('[{"url":"https://off.example.com/mcp","enabled":false},' \
+                          '{"command":""},{"url":"https://kept.example.com/mcp"}]')
+
+    assert_equal ['https://kept.example.com/mcp'], RedmineSensei::McpClient.servers.map(&:url)
+  end
+
+  def test_a_stdio_entry_from_settings_carries_its_command_and_arguments
+    settings_with_servers('[{"transport":"stdio","command":"ruby","arguments":["a.rb","--flag"]}]')
+
+    config = RedmineSensei::McpClient.servers.first
+    assert_equal true, config.stdio?
+    assert_equal 'ruby', config.command
+    assert_equal %w[a.rb --flag], config.arguments
+  end
+
   def server(attributes = {})
     SenseiMcpServer.create!({ :name => 'remote', :transport => 'http',
                               :url => 'https://mcp.example.com/mcp',

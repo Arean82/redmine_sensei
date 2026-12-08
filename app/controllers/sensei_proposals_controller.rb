@@ -84,7 +84,7 @@ class SenseiProposalsController < ApplicationController
   def bulk
     ids = Array(params[:ids]).map(&:to_i).uniq.reject(&:zero?)
     operation = params[:operation].to_s
-    unless %w[approve reject].include?(operation)
+    unless %w[approve reject revert].include?(operation)
       return respond_bulk(operation, [], [[nil, l(:error_sensei_unknown_operation)]])
     end
     if ids.empty?
@@ -106,6 +106,8 @@ class SenseiProposalsController < ApplicationController
           RedmineSensei::Applier.new(proposal, :user => User.current).apply!
         when 'reject'
           reject_proposal!(proposal, params[:note], params[:reason])
+        when 'revert'
+          RedmineSensei::Applier.new(proposal, :user => User.current).revert!
         end
         done << proposal.id
       rescue RedmineSensei::Applier::Error, ActiveRecord::RecordInvalid => e

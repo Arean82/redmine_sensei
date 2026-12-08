@@ -8,22 +8,35 @@ describes what is still open.
 
 ## Open
 
-### 1. No GitHub Release published
+### 1. The `v1.6.0` tag predates the current work
 
-- **Evidence**: nothing has been published from this work. The release body for
-  this version is written at `docs/release-notes/1.6.0.md`.
-- **State**: blocked on repository write access. Tagging and publishing are the
-  maintainer's steps.
+- **Evidence**: `api.github.com/repos/Arean82/redmine_sensei/git/ref/tags/v1.6.0`
+  resolves through tag object `29c833b` to commit `9108d63`, while `main` has moved
+  on (the settings tabs, the Enabled gate, the multi-server MCP list). The release
+  page body is current; the tag it points at is not.
+- **State**: open. Moving a published tag is the maintainer's call:
+  `git tag -f v1.6.0 && git push origin v1.6.0 --force`.
 
-### 2. Screenshots — done
+### 1a. Release pages are a published record
+
+`docs/release-notes/1.5.0.md` and `1.6.0.md` were edited after publication, so they
+no longer match what those releases shipped. Either accept that these files are
+living documents, or restore the shipped text and note the correction in
+`CHANGELOG.md`.
+
+## Closed
+
+### 2. GitHub Release published — done
+
+The 1.6.0 release exists on GitHub; its body is maintained from
+`docs/release-notes/1.6.0.md` with `gh release edit`. Superseded by item 1 above,
+which is about the tag, not the release page.
 
 - **Evidence**: `docs/images/` holds `proposal-review.png`, `runs.png`, `ask-panel.png`
   and `project-health.png`, captured from the live instance through the demo data in
   `script/sensei_demo_data.rb` and linked in the README "Screenshots" section.
 - **State**: closed. The ask panel and project health pages need AI-first mode, which
   was set for the capture and restored to `default` afterwards.
-
-## Closed
 
 ### 5. CI was red on HEAD — fixed and green
 
@@ -35,7 +48,7 @@ Replaced with `assert_select`, and no `assigns` or `assert_template` remains. Ru
 assertions, 0 failures, 0 errors, 0 skips on Ruby 3.3.8 (seeds 38274 and 777
 included). Those numbers were first measured on commit `8d6b442`; they have since
 been re-measured on the current working tree on three interpreters against
-Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 613 runs, 1688 assertions,
+Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 648 runs, 1793 assertions,
 0 failures, 0 errors, 0 skips. The Redmine 6.1 legs still have no local
 interpreter-independent run, so only the 7.0 side is locally proven.
 

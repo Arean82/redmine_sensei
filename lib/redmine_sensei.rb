@@ -53,6 +53,7 @@ module RedmineSensei
     'max_prompt_journals' => '5',
     'last_pruned_at' => '',
     'dry_run' => '0',
+    'store_prompts' => '0',
     'system_instructions' => '',
     'daily_call_limit' => '0',
     'daily_token_limit' => '0',
@@ -66,12 +67,14 @@ module RedmineSensei
     'qdrant_api_key' => '',
     'mcp_client_enabled' => '0',
     'mcp_client_url' => '',
+    'mcp_client_servers' => '[]',
     'mcp_client_token' => '',
     'mcp_client_timeout' => '5',
     'mcp_client_prefix' => 'mcp__',
     'mcp_client_cache_minutes' => '10',
     'mcp_client_read_only' => '1',
     'bedrock_envelope_tools' => '1',
+    'bedrock_converse_tools' => '1',
     'self_critique' => '0',
     'model_fast' => '',
     'model_fallback' => '',
@@ -362,6 +365,10 @@ module RedmineSensei
     def classification_rule?(rule)
       fields = rule.allowed_fields
       fields.any? && (fields - %w[tracker_id category_id priority_id]).empty?
+    end
+
+    def store_prompts?(source = settings)
+      source['store_prompts'].to_s == '1'
     end
 
     def scheduled_batch_limit(source = settings)

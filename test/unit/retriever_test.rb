@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'tempfile'
 require File.expand_path('../../test_helper', __FILE__)
 
 class SenseiRetrieverTest < ActiveSupport::TestCase
@@ -35,6 +36,42 @@ class SenseiRetrieverTest < ActiveSupport::TestCase
 
   def retriever
     RedmineSensei::Retriever.new(@settings, :client => @client)
+  end
+
+  # Attachment bodies are indexed only for formats Redmine reads without a gem.
+  # A binary is skipped rather than sent as bytes, so it cannot poison the index.
+  def attach(issue, filename, content)
+    file = Tempfile.new(['sensei', File.extname(filename)])
+    file.binmode
+    file.write(content)
+    file.rewind
+
+    attachment = Attachment.new(:container => issue, :author => User.find(1),
+                                :filename => filename,
+                                :content_type => 'text/plain',
+                                :filesize => content.bytesize)
+    attachment.file = file
+    attachment.save!
+    attachment
+  ensure
+    file&.close!
+  end
+
+  def test_a_text_attachment_is_indexed
+    attach(Issue.find(1), 'notes.txt', 'gift card checkout fails on staging')
+
+    counts = retriever.index!(:project => @project, :identity => User.find(1))
+
+    assert_operator counts[:attachment], :>, 0
+    assert SenseiIndexEntry.of_kind('attachment').count.positive?
+  end
+
+  def test_a_binary_attachment_is_not_indexed
+    attach(Issue.find(1), 'report.pdf', "\x00\x01binary\x02")
+
+    retriever.index!(:project => @project, :identity => User.find(1))
+
+    assert_equal 0, SenseiIndexEntry.of_kind('attachment').count
   end
 
   def test_indexes_issues_for_a_project

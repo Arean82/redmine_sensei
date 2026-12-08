@@ -76,8 +76,8 @@ module RedmineSensei
       end
 
       def call
-        response = @analyzer.client.chat(messages, :model => @analyzer.routed_model,
-                                                  :fallback_model => @analyzer.fallback_model)
+        response = @analyzer.chat(messages, :model => @analyzer.routed_model,
+                                           :fallback_model => @analyzer.fallback_model)
         @run.update!(:completion_tokens => @run.completion_tokens.to_i + response.completion_tokens.to_i)
         picked = JsonReader.extract_object(response.content)
         return nil unless picked.is_a?(Hash)

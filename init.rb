@@ -50,6 +50,11 @@ Redmine::Plugin.register :redmine_sensei do
       sensei_chat: [:show, :create],
       sensei_completions: [:create]
     }
+    # A project's own daily ceiling. It gates nothing at runtime — the gate itself
+    # is enforced in Budget — it only decides who may edit the numbers.
+    permission :manage_sensei_budget, {
+      sensei_project_budgets: [:show, :update]
+    }
   end
 
   # Redmine's admin menu draws its glyph from the icon-<name> class, which maps to
@@ -92,6 +97,15 @@ Redmine::Plugin.register :redmine_sensei do
        if: proc { RedmineSensei.ai_first? },
        caption: :label_sensei_report,
        after: :sensei_chat,
+       param: :project_id,
+       plugin: :redmine_sensei
+
+  # Not mode-gated: a budget applies in Default mode too, because that is where
+  # unattended automation spends the money.
+  menu :project_menu, :sensei_budget,
+       { controller: 'sensei_project_budgets', action: 'show' },
+       caption: :label_sensei_project_budget,
+       after: :sensei_report,
        param: :project_id,
        plugin: :redmine_sensei
 

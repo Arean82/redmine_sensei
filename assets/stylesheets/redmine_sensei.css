@@ -159,3 +159,9 @@ table.sensei-decisions td { border: 0; padding: 0 .4em 0 0; white-space: nowrap;
 .sensei-settings-tabs { margin-top: 1em; }
 .sensei-settings-tabs .tab-content > .box { margin-top: 0; }
 .sensei-not-configured { margin-bottom: 1em; }
+
+/* The archived prompt is a wall of JSON; it is collapsed by default and scrolls
+   inside its own box rather than widening the table. */
+.sensei-prompt > summary { cursor: pointer; color: #169; }
+.sensei-prompt pre { max-height: 18em; overflow: auto; white-space: pre-wrap;
+                     word-break: break-word; font-size: 90%; margin: .4em 0 0; }

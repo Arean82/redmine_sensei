@@ -607,18 +607,95 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
        meta.llama3-8b-instruct-v1:0 mistral.mistral-7b-instruct-v0:2].each do |model|
       assert bedrock.supports_tools?(model), model
     end
+    # Claude and Cohere declare tools in their own bodies; Llama and Mistral get
+    # them natively through Converse; Titan has no tool support upstream at all and
+    # is the only family still using the prompt envelope.
     assert bedrock.native_tools?('anthropic.claude-3')
     assert bedrock.native_tools?('cohere.command-r-v1:0')
+    assert bedrock.native_tools?('meta.llama3-8b-instruct-v1:0')
+    assert bedrock.native_tools?('mistral.mistral-7b-instruct-v0:2')
     assert bedrock.emulated_tools?('amazon.titan-text-express-v1')
+    refute bedrock.emulated_tools?('meta.llama3-8b-instruct-v1:0')
+  end
+
+  def test_converse_is_used_for_llama_and_mistral_only_when_tools_are_present
+    bedrock = RedmineSensei::Protocols::Bedrock
+    base = 'https://bedrock-runtime.us-east-1.amazonaws.com'
+    tools = [{ 'type' => 'function', 'function' => { 'name' => 'read_issue' } }]
+
+    %w[meta.llama3-8b-instruct-v1:0 mistral.mistral-7b-instruct-v0:2].each do |model|
+      assert_equal "#{base}/model/#{model}/converse",
+                   bedrock.request_target(base, model, tools), model
+      assert_equal "#{base}/model/#{model}/invoke",
+                   bedrock.request_target(base, model, nil), model
+    end
+
+    # Titan has no tool support, and streaming keeps the invoke path because
+    # Converse streams a different event shape.
+    assert_equal "#{base}/model/amazon.titan-text-express-v1/invoke",
+                 bedrock.request_target(base, 'amazon.titan-text-express-v1', tools)
+    assert_equal "#{base}/model/meta.llama3-8b-instruct-v1:0/invoke",
+                 bedrock.request_target(base, 'meta.llama3-8b-instruct-v1:0', tools, :stream => true)
+  end
+
+  def test_the_converse_body_carries_a_standard_tool_spec
+    tools = [{ 'type' => 'function',
+               'function' => { 'name' => 'read_issue', 'description' => 'Read one issue',
+                               'parameters' => { 'type' => 'object',
+                                                 'properties' => { 'id' => { 'type' => 'integer' } } } } }]
+    parsed = JSON.parse(RedmineSensei::Protocols::Bedrock.body(
+                          [{ :role => 'system', :content => 'be terse' },
+                           { :role => 'user', :content => 'look at 42' }],
+                          :model => 'meta.llama3-8b-instruct-v1:0', :temperature => 0.2,
+                          :max_tokens => 200, :tools => tools
+                        ))
+
+    assert_equal [{ 'text' => 'be terse' }], parsed['system']
+    assert_equal [{ 'role' => 'user', 'content' => [{ 'text' => 'look at 42' }] }], parsed['messages']
+    assert_equal 200, parsed.dig('inferenceConfig', 'maxTokens')
+    spec = parsed.dig('toolConfig', 'tools', 0, 'toolSpec')
+    assert_equal 'read_issue', spec['name']
+    assert_equal 'integer', spec.dig('inputSchema', 'json', 'properties', 'id', 'type')
+  end
+
+  def test_a_converse_reply_becomes_a_normalised_tool_call
+    reply = { 'output' => { 'message' => { 'role' => 'assistant', 'content' => [
+                { 'text' => 'Checking.' },
+                { 'toolUse' => { 'toolUseId' => 'tu-1', 'name' => 'read_issue',
+                                 'input' => { 'id' => 7 } } }] } },
+              'stopReason' => 'tool_use',
+              'usage' => { 'inputTokens' => 42, 'outputTokens' => 9 } }
+
+    response = RedmineSensei::Protocols::Bedrock.parse(reply, :model => 'meta.llama3-8b-instruct-v1:0',
+                                                              :latency => 120)
+
+    assert_equal 'Checking.', response.content
+    assert_equal 'read_issue', response.tool_calls.first['function']['name']
+    assert_equal 7, JSON.parse(response.tool_calls.first['function']['arguments'])['id']
+    assert_equal 42, response.prompt_tokens
+    assert_equal 9, response.completion_tokens
+  end
+
+  def test_turning_converse_off_returns_llama_to_the_envelope
+    Setting['plugin_redmine_sensei'] = { 'bedrock_converse_tools' => '0' }
+    Setting.clear_cache
+
+    bedrock = RedmineSensei::Protocols::Bedrock
+    refute bedrock.native_tools?('meta.llama3-8b-instruct-v1:0')
     assert bedrock.emulated_tools?('meta.llama3-8b-instruct-v1:0')
-    assert bedrock.emulated_tools?('mistral.mistral-7b-instruct-v0:2')
+  ensure
+    Setting['plugin_redmine_sensei'] = {}
+    Setting.clear_cache
   end
 
   def test_the_bedrock_envelope_can_be_turned_off
     Setting['plugin_redmine_sensei'] = { 'bedrock_envelope_tools' => '0' }
     Setting.clear_cache
 
-    refute RedmineSensei::Protocols::Bedrock.supports_tools?('meta.llama3-8b-instruct-v1:0')
+    # Titan has nothing but the envelope, so switching it off leaves Titan without
+    # tools entirely. Llama keeps them natively through Converse.
+    refute RedmineSensei::Protocols::Bedrock.supports_tools?('amazon.titan-text-express-v1')
+    assert RedmineSensei::Protocols::Bedrock.supports_tools?('meta.llama3-8b-instruct-v1:0')
     assert RedmineSensei::Protocols::Bedrock.supports_tools?('anthropic.claude-3')
   ensure
     Setting['plugin_redmine_sensei'] = {}
@@ -629,14 +706,17 @@ class SenseiProtocolsTest < ActiveSupport::TestCase
     tools = [{ 'type' => 'function',
                'function' => { 'name' => 'read_issue', 'description' => 'Read one issue',
                                'parameters' => { 'type' => 'object', 'properties' => {} } } }]
+    # Titan, not Llama: Llama goes through Converse and its prompt carries no
+    # tool catalogue at all.
     parsed = JSON.parse(RedmineSensei::Protocols::Bedrock.body(
                           [{ :role => 'user', :content => 'look at 42' }],
-                          :model => 'meta.llama3-8b-instruct-v1:0', :temperature => 0.2,
+                          :model => 'amazon.titan-text-express-v1', :temperature => 0.2,
                           :tools => tools
                         ))
-    assert_includes parsed['prompt'], 'user: look at 42'
-    assert_includes parsed['prompt'], '"tool"'
-    assert_includes parsed['prompt'], 'read_issue'
+    # Titan carries one text blob, so the catalogue goes into inputText.
+    assert_includes parsed['inputText'], 'user: look at 42'
+    assert_includes parsed['inputText'], '"tool"'
+    assert_includes parsed['inputText'], 'read_issue'
   end
 
   def test_a_json_envelope_becomes_a_normalised_tool_call

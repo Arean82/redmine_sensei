@@ -12,6 +12,7 @@ class SenseiBudgetTest < ActiveSupport::TestCase
   def teardown
     Setting['plugin_redmine_sensei'] = {}
     Setting.clear_cache
+    SenseiProjectBudget.delete_all
   end
 
   # Named create_run because #run is Minitest's own lifecycle method.
@@ -32,6 +33,53 @@ class SenseiBudgetTest < ActiveSupport::TestCase
 
     assert_not outcome.allowed?
     assert_includes outcome.reason, 'call limit'
+  end
+
+  # The project ceiling sits between the rule and the plugin: one project can be
+  # stopped without editing every rule in it.
+  def project_budget(attributes = {})
+    SenseiProjectBudget.create!({ :project_id => @issue.project_id, :daily_call_limit => 2,
+                                  :daily_token_limit => 0 }.merge(attributes))
+  end
+
+  def test_a_project_limit_stops_calls_even_when_the_rule_allows_them
+    project_budget
+    2.times { create_run(:rule => @rule, :issue => @issue, :project_id => @issue.project_id,
+                         :status => 'succeeded') }
+
+    outcome = RedmineSensei::Budget.check(@rule, :project => @issue.project)
+
+    assert_not outcome.allowed?
+    assert_includes outcome.reason, 'project daily call limit'
+  end
+
+  def test_a_project_limit_counts_only_that_project
+    project_budget
+    2.times { create_run(:rule => @rule, :issue => @issue, :project_id => @issue.project_id,
+                         :status => 'succeeded') }
+
+    other = Project.where.not(:id => @issue.project_id).first
+
+    assert RedmineSensei::Budget.check(@rule, :project => other).allowed?
+  end
+
+  def test_a_project_budget_with_no_numbers_imposes_no_ceiling
+    project_budget(:daily_call_limit => 0, :daily_token_limit => 0)
+    5.times { create_run(:rule => @rule, :issue => @issue, :project_id => @issue.project_id,
+                        :status => 'succeeded') }
+
+    assert RedmineSensei::Budget.check(@rule, :project => @issue.project).allowed?
+  end
+
+  def test_a_project_token_limit_stops_calls
+    project_budget(:daily_call_limit => 0, :daily_token_limit => 100)
+    create_run(:rule => @rule, :issue => @issue, :project_id => @issue.project_id,
+               :status => 'succeeded', :prompt_tokens => 80, :completion_tokens => 40)
+
+    outcome = RedmineSensei::Budget.check(@rule, :project => @issue.project)
+
+    assert_not outcome.allowed?
+    assert_includes outcome.reason, 'project daily token limit'
   end
 
   def test_skipped_runs_do_not_count_against_the_limit

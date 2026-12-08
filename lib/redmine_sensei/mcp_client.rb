@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'open3'
+require 'json'
 
 module RedmineSensei
   # Client side of MCP. Each configured server (SenseiMcpServer) is discovered
@@ -36,11 +37,75 @@ module RedmineSensei
 
     class << self
       def servers
-        rows = SenseiMcpServer.enabled.ordered
-        return rows.map { |row| from_row(row) } if rows.any?
+        list = SenseiMcpServer.enabled.ordered.map { |row| from_row(row) }
+        list += settings_configs
+        return list if list.any?
 
         legacy = legacy_config
         legacy ? [legacy] : []
+      end
+
+      # Servers declared as JSON in the settings form, for installations that
+      # cannot use the admin page. Rows and this list are additive: a project can
+      # have both. Every entry is validated the same way a row is, and a bad entry
+      # is logged and skipped rather than aborting the rest — a typo in the fifth
+      # server must not hide the first four.
+      def settings_configs
+        return [] unless RedmineSensei.settings['mcp_client_enabled'].to_s == '1'
+
+        raw = RedmineSensei.settings['mcp_client_servers'].to_s.strip
+        return [] if raw.empty?
+
+        parsed = begin
+          JSON.parse(raw)
+        rescue StandardError => e
+          Rails.logger.warn("redmine_sensei: mcp_client_servers is not valid JSON: #{e.message}")
+          return []
+        end
+        return [] unless parsed.is_a?(Array)
+
+        parsed.each_with_index.filter_map { |entry, index| from_settings_hash(entry, index) }
+      end
+
+      def from_settings_hash(entry, index)
+        return nil unless entry.is_a?(Hash)
+        return nil if entry['enabled'] == false || entry['enabled'].to_s.strip == '0'
+
+        transport = entry['transport'].to_s.strip
+        transport = 'http' if transport.empty?
+        url = entry['url'].to_s.strip
+        command = entry['command'].to_s.strip
+        return nil if transport == 'http' && url.empty?
+        return nil if transport == 'stdio' && command.empty?
+
+        name = entry['name'].to_s.strip
+        name = "settings_#{index + 1}" if name.empty?
+
+        Config.new(:id => nil, :name => name, :transport => transport,
+                   :url => (url.empty? ? nil : url), :command => (command.empty? ? nil : command),
+                   :arguments => normalize_arguments(entry['arguments']),
+                   :token => RedmineSensei.decrypt_api_key(entry['token'].to_s.strip),
+                   :prefix => prefix_or_default(entry['prefix']),
+                   :cache_minutes => setting_cache_minutes,
+                   :timeout => setting_timeout,
+                   :read_only => setting_read_only,
+                   :instructions => entry['instructions'].to_s.strip.presence)
+      rescue StandardError => e
+        Rails.logger.warn("redmine_sensei: skipping mcp_client_servers entry #{index + 1}: #{e.class}: #{e.message}")
+        nil
+      end
+
+      def normalize_arguments(value)
+        case value
+        when Array then value.map(&:to_s)
+        when String then value.split(' ').map(&:strip).reject(&:empty?)
+        else []
+        end
+      end
+
+      def prefix_or_default(value)
+        text = value.to_s.strip
+        text.empty? ? DEFAULT_PREFIX : text
       end
 
       def from_row(row)

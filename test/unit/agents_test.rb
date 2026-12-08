@@ -31,12 +31,14 @@ class SenseiAgentsTest < ActiveSupport::TestCase
   def test_a_worker_only_keeps_the_fields_it_was_given
     run = SenseiRun.new(:prompt_tokens => 0, :completion_tokens => 0)
     run.stubs(:update!)
+    # The worker calls analyzer.chat, not analyzer.client.chat: that funnel is what
+    # lets the prompt archive see a worker's own messages.
     analyzer = stub(:issue => stub(:id => 1, :subject => 'S', :description => 'D'),
                     :routed_model => 'm', :fallback_model => nil,
-                    :client => stub(:chat => RedmineSensei::LlmClient::Response.new(
+                    :chat => RedmineSensei::LlmClient::Response.new(
                       :content => { "changes" => { "description" => "ok", "subject" => "nope" } }.to_json,
                       :completion_tokens => 5
-                    )))
+                    ))
 
     agent = RedmineSensei::Agents::FieldAgent.new(analyzer, run, 'text', %w[description])
 

@@ -39,6 +39,7 @@ module RedmineSensei
         end
       end
       counts[:wiki] += index_wiki(project, identity) if wiki_enabled?(project)
+      counts[:attachment] += index_attachments(project, identity)
       counts
     end
 
@@ -111,7 +112,9 @@ module RedmineSensei
       visible = visible.where(:project_id => project.id) if project
       visible_ids = visible.pluck(:id).to_set
 
-      entries.select { |entry| entry.kind == 'wiki' || visible_ids.include?(entry.issue_id) }
+      entries.select do |entry|
+        entry.kind == 'wiki' || (entry.issue_id.present? && visible_ids.include?(entry.issue_id))
+      end
     end
 
     def index_issue(issue)
@@ -124,6 +127,51 @@ module RedmineSensei
       upsert('comment', journal.id, :issue_id => issue.id, :project_id => issue.project_id,
                                     :title => issue.subject, :snippet => snippet(journal.notes),
                                     :updated_on => journal.updated_on)
+    end
+
+    # Attachment bodies, for the formats Redmine can read without a gem. A PDF or a
+    # DOCX is skipped rather than sent as bytes: this plugin adds no parser, and a
+    # wrong guess would embed binary noise into every future answer. The name is
+    # still part of the issue's own prompt, so a search for a filename keeps working.
+    TEXT_ATTACHMENT_EXTENSIONS = %w[txt text md markdown csv log json yml yaml].freeze
+    ATTACHMENT_BYTES = 20_000
+
+    def index_attachments(project, identity)
+      count = 0
+      Attachment.where(:container_type => 'Issue',
+                       :container_id => Issue.visible(identity).where(:project_id => project.id).select(:id))
+                .includes(:container).find_each do |attachment|
+        count += 1 if index_attachment(attachment)
+      end
+      count
+    end
+
+    def index_attachment(attachment)
+      text = attachment_text(attachment)
+      return false if text.nil?
+
+      issue = attachment.container
+      return false unless issue.is_a?(Issue)
+
+      upsert('attachment', attachment.id, :issue_id => issue.id, :project_id => issue.project_id,
+                                          :title => attachment.filename, :snippet => snippet(text),
+                                          # Attachment has no updated_on: an attachment is
+                                          # written once and replaced by a new row.
+                                          :updated_on => attachment.created_on)
+    end
+
+    def attachment_text(attachment)
+      name = attachment.filename.to_s.downcase
+      extension = name.include?('.') ? name.split('.').last : ''
+      return nil unless TEXT_ATTACHMENT_EXTENSIONS.include?(extension)
+
+      path = attachment.diskfile
+      return nil unless File.file?(path)
+
+      File.read(path, ATTACHMENT_BYTES).to_s.dup.force_encoding('UTF-8').scrub
+    rescue StandardError => e
+      Rails.logger.warn("redmine_sensei: could not read attachment #{attachment.id}: #{e.class}: #{e.message}")
+      nil
     end
 
     def index_wiki(project, identity)

@@ -72,6 +72,22 @@ Vertex embeds through `:predict` (`text-embedding-005`, `text-embedding-004`),
 not Gemini's `:embedContent`: the request is `{"instances":[{"content": …}]}` and
 the vector arrives at `predictions[0].embeddings.values`. Both shapes are read.
 
+## Bedrock tool calling
+
+| Path | Families | Request |
+| --- | --- | --- |
+| Native body | Claude, Cohere | `tools` in the family's own `invoke` body |
+| Converse | Llama, Mistral | `POST /model/{id}/converse`, `toolConfig.tools[].toolSpec{name,description,inputSchema.json}`; reply carries `toolUse{toolUseId,name,input}` |
+| JSON envelope | Titan, and Llama/Mistral when Converse is off | Tools listed in the prompt; a reply that is exactly `{"tool":…,"arguments":…}` |
+
+The adapter chooses the path, not the client: `request_target(endpoint, model,
+tools, stream:)` returns `/converse` or `/invoke`, and `body` emits the matching
+shape. `parse` distinguishes them by the presence of `output.message`, so a
+Converse reply and an `invoke` reply never have to be told apart by family alone.
+
+Streaming always uses `invoke-with-response-stream`: Converse streams a different
+event shape and no streaming caller here sends tools.
+
 ## MCP client
 
 `RedmineSensei::McpClient` consumes another MCP server over streamable HTTP:

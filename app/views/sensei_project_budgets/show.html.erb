@@ -1,0 +1,23 @@
+<h2><%= l(:label_sensei_project_budget) %></h2>
+
+<%= form_tag project_sensei_budget_path(@project), :method => :patch do %>
+  <div class="box tabular">
+    <p>
+      <%= label_tag 'sensei_project_budget_daily_call_limit', l(:label_sensei_daily_call_limit) %>
+      <%= text_field_tag 'sensei_project_budget[daily_call_limit]', @budget.daily_call_limit, :size => 6 %>
+      <em class="info"><%= l(:label_sensei_project_budget_info) %></em>
+    </p>
+    <p>
+      <%= label_tag 'sensei_project_budget_daily_token_limit', l(:label_sensei_daily_token_limit) %>
+      <%= text_field_tag 'sensei_project_budget[daily_token_limit]', @budget.daily_token_limit, :size => 10 %>
+      <em class="info"><%= l(:label_sensei_budget_token_info) %></em>
+    </p>
+    <p>
+      <label><%= l(:label_sensei_usage_today) %></label>
+      <span class="sensei-project-usage">
+        <%= l(:label_sensei_usage_today_value, :calls => @usage[:calls], :tokens => @usage[:tokens]) %>
+      </span>
+    </p>
+  </div>
+  <%= submit_tag l(:button_save) %>
+<% end %>

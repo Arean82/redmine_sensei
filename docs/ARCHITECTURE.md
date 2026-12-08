@@ -247,13 +247,13 @@ fields and errors separately, and the caller records all three.
 
 ## Data model
 
-Eleven tables. No foreign keys to core tables, on purpose: a plugin should not
+Fifteen tables. No foreign keys to core tables, on purpose: a plugin should not
 add constraints to tables it does not own, and Redmine's own cascades differ
 between supported databases.
 
-The four original tables carry the pipeline; the rest were added with the
-AI-first work and are all auxiliary — losing any one of them costs convenience,
-never a review decision.
+The four original tables carry the pipeline. The rest are auxiliary — losing any
+one of them costs convenience, never a review decision — with one exception:
+`sensei_project_budgets`, added later, is load-bearing for the projects it names.
 
 ### `sensei_rules`
 
@@ -304,7 +304,20 @@ never a review decision.
 `status` (`running`, `succeeded`, `failed`, `skipped`), `model`,
 `prompt_tokens`, `completion_tokens`, `latency_ms`, `error_message`,
 `details_payload` (JSON: `skipped`, `errors`, `duplicate_of`, `fields`, `error`),
-`created_at`. Diagnostics only, and the only table `Pruner` deletes freely.
+`project_id` (set at creation, so a project budget counts a project-target run that
+has no issue), `prompt_text` (the archived message list, only when `store_prompts`
+is on, capped at 64 000 characters), `created_at`. Diagnostics only, and the only
+table `Pruner` deletes freely.
+
+### `sensei_project_budgets`
+
+`project_id` (unique), `daily_call_limit`, `daily_token_limit`, timestamps. Absent
+means the project inherits the plugin budget; both numbers at 0 means the same, so
+an empty row cannot become an allow-all. `Budget` checks it before the rule and
+plugin ceilings.
+
+Every other table in this section is auxiliary; this one is load-bearing only when a
+row exists.
 
 ### `sensei_audit_entries`
 

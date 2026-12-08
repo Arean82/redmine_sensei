@@ -556,27 +556,46 @@ lets you keep keys out of the database entirely. Stored secrets —
 | --- | --- | --- | --- |
 | Claude | Yes | Yes | The best tool behaviour on Bedrock |
 | Cohere | Yes | Yes | Native `tools` in the body |
-| Titan | **No** | Yes | JSON-envelope emulation — see §8.5 |
-| Llama | **No** | Yes | JSON-envelope emulation |
-| Mistral | **No** | Yes | JSON-envelope emulation |
+| Titan | **No upstream** | Yes | AWS offers no tool use for Titan Text, so it keeps the JSON-envelope emulation — see §8.5 |
+| Llama | Yes, via **Converse** | Yes | Native `toolConfig`: Bedrock normalises the request, so no prompt is bent |
+| Mistral | Yes, via **Converse** | Yes | Native `toolConfig`, same path |
 
 Signatures are generated after the request body is set, over a fixed header
 allowlist (`content-type`, `host`, `x-amz-content-sha256`, `x-amz-date`,
 `x-amz-security-token`), so Net::HTTP's own default headers cannot invalidate the
 signature.
 
-### 8.5 What "JSON-envelope tool calling" means
+### 8.5 Tool calling on Bedrock: native, Converse, and one fallback
 
-Titan, Llama and Mistral have no `tools` field in AWS's request body, so Sensei
-lists the available tools in the prompt and accepts a reply that is **exactly**
-`{"tool": "...", "arguments": {...}}` as a tool call. Prose is never mistaken for
-one: the whole reply must parse as that object, with a known tool name.
+Three mechanisms, in order of preference:
 
-This is prompt-based emulation, not native tool calling. It is less reliable than
-Claude's or Cohere's native support, so expect more "no tool used" answers on
-those three families. Turn **Bedrock: JSON-envelope tool calling on Titan, Llama
-and Mistral** off to offer them no tools at all — they then answer in one shot
-with no tool round trips.
+| Path | Families | What is sent |
+| --- | --- | --- |
+| Native body | Claude, Cohere | The family's own `tools` field on `invoke` |
+| **Converse** | Llama, Mistral | `POST /model/{id}/converse` with a standard `toolConfig.tools[].toolSpec`; the reply carries `toolUse` blocks |
+| JSON envelope | Titan (and Llama/Mistral when Converse is off) | Tools listed in the prompt; a reply that is **exactly** `{"tool": "...", "arguments": {...}}` is read as a call |
+
+Converse is the fix for what used to be emulation on Llama and Mistral: it is
+AWS's own family-agnostic tool contract, so those models now receive a real tool
+schema instead of a prompt instruction. It is on by default
+(`bedrock_converse_tools`) and applies only when tools are actually offered;
+a plain completion still uses `invoke`, and streaming always does, because
+Converse streams a different event shape.
+
+Two honest limits:
+
+- **Streaming is not converted.** Converse applies to the non-streaming request the
+  tool loop makes. Every streaming surface here is a chat, which sends no tools.
+- **Not every Llama or Mistral build accepts `toolConfig`.** AWS decides per model
+  id. If one rejects the request, turn `bedrock_converse_tools` off: that family
+  falls back to the envelope rather than failing.
+
+**The envelope, where it still applies.** Titan Text has no tool use in AWS at all,
+so Sensei lists the tools in the prompt and accepts a reply that is exactly
+`{"tool": "...", "arguments": {...}}`. Prose is never mistaken for one: the whole
+reply must parse as that object, with a known tool name. Turn **Bedrock:
+JSON-envelope tool calling** off to offer Titan no tools at all — it then answers in
+one shot with no tool round trips.
 
 ### 8.6 Model detection
 
@@ -662,7 +681,8 @@ Three rules about the tabs, all deliberate:
 | --- | --- | --- | --- |
 | AWS region | `aws_region` | empty | Falls back to the region in the `bedrock-runtime.REGION.amazonaws.com` host. `REDMINE_SENSEI_AWS_REGION` wins. |
 | AWS access key / secret / session token | `aws_access_key`, `aws_secret_key`, `aws_session_token` | empty | SigV4 credentials. Secret encrypted at rest and readable only through `RedmineSensei.aws_credentials`. `REDMINE_SENSEI_AWS_ACCESS_KEY`, `_SECRET_KEY`, `_SESSION_TOKEN` take precedence. |
-| JSON-envelope tool calling on Titan, Llama and Mistral | `bedrock_envelope_tools` | on | Prompt-emulated tool calls for the three families without a `tools` body field. See [§8.5](#85-what-json-envelope-tool-calling-means). |
+| Bedrock Converse tool calling on Llama and Mistral | `bedrock_converse_tools` | on | Native `toolConfig` through `/converse`. Turn it off for a model id that rejects `toolConfig`; that family then falls back to the envelope. See [§8.5](#85-tool-calling-on-bedrock-native-converse-and-one-fallback). |
+| JSON-envelope tool calling | `bedrock_envelope_tools` | on | Prompt-emulated tool calls, used by Titan (no tool use in AWS) and by Llama/Mistral when Converse is off. See [§8.5](#85-tool-calling-on-bedrock-native-converse-and-one-fallback). |
 
 ### 9.5 Analysis behaviour
 
@@ -695,6 +715,7 @@ Three rules about the tabs, all deliberate:
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | Dry run | `dry_run` | off | Nothing is written anywhere, even on approval. See [§20](#20-dry-run). |
+| Archive the prompt on every run | `store_prompts` | off | Stores the exact messages sent, on the run row, so "what was sent" is answerable after the fact. Off by default: it is the largest and most sensitive column the plugin holds, and prune deletes it with the run. See [§38.3](#383-what-leaves-your-instance). |
 | Daily call limit | `daily_call_limit` | `0` (unlimited) | Plugin-wide provider calls per day. |
 | Daily token limit | `daily_token_limit` | `0` (unlimited) | Plugin-wide tokens per day. |
 | Per-user daily questions | `user_daily_call_limit` | `0` (unlimited) | Ask-panel questions per person per day. |
@@ -711,18 +732,19 @@ Three rules about the tabs, all deliberate:
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | MCP enabled | `mcp_enabled` | off | Turns on the JSON-RPC endpoint at `/sensei_mcp`. See [§34](#34-mcp-endpoint-sensei-as-a-server). |
-| Use an external MCP server | `mcp_client_enabled` | off | Legacy single-server client. Superseded by the **MCP servers** page once a server exists there; this form remains as a fallback for an older configuration. See [§35](#35-mcp-servers-sensei-as-a-client). |
+| Use an external MCP server | `mcp_client_enabled` | off | Turns the client half on. Servers come from the **MCP servers** page and, optionally, from the JSON list below; both lists are additive. With this off nothing is consumed, whatever is configured. See [§35](#35-mcp-servers-sensei-as-a-client). |
+| Additional MCP servers (JSON) | `mcp_client_servers` | `[]` | An optional JSON array for installations that cannot use the admin page. Each entry takes `url` (or `transport: "stdio"` with `command` and `arguments`), `token`, `prefix`, `instructions` and `enabled`. Entries are validated individually: one bad entry is logged and skipped, and the rest still load. Tokens here are encrypted on save, one per entry. |
 | MCP client URL / token / timeout / prefix / cache minutes / read-only | `mcp_client_url`, `mcp_client_token`, `mcp_client_timeout`, `mcp_client_prefix`, `mcp_client_cache_minutes`, `mcp_client_read_only` | empty / empty / `5` / `mcp__` / `10` / on | Legacy client settings: endpoint, encrypted bearer token, seconds per request, name prefix for discovered tools, tool-list cache, and the read-only guard. |
 
-### 9.10 Settings without a form field
+### 9.10 Sweep limit and MCP instructions
 
-Two settings exist in `DEFAULT_SETTINGS` and are read by the code, but have no
-control on the settings page. Set them with the console when you need them:
+Two settings sit on their own because they belong to a task and to an endpoint
+rather than to a rule:
 
-| Setting | Key | Default | Set it with |
-| --- | --- | --- | --- |
-| Sweep batch limit | `scheduled_batch_limit` | `50` | `rake redmine_sensei:triage LIMIT=n` per run, or `Setting['plugin_redmine_sensei']` merge for a standing value |
-| MCP server instructions | `mcp_instructions` | empty | Returned by `initialize` to every MCP client on every call; setting it means clients see new text without a restart |
+| Setting | Key | Default | Where | What it does |
+| --- | --- | --- | --- | --- |
+| Issues per sweep | `scheduled_batch_limit` | `50` | Budget tab | Upper bound on the analyses one scheduled sweep may queue. `rake redmine_sensei:triage LIMIT=n` overrides it for a single run |
+| Instructions for MCP clients | `mcp_instructions` | empty | MCP tab | Returned by `initialize` to every MCP client, on every call, so editing it reaches the next client without a restart |
 
 `mode_seen` is internal bookkeeping for the lazy mode-change reconciliation. Do
 not edit it: changing it only makes the audit record a change that did not happen.
@@ -1140,8 +1162,16 @@ Two limits, at two levels, counted from the run table:
 
 | Level | Where | Counts |
 | --- | --- | --- |
-| Plugin | Settings → Daily call / token limit | Every rule, every project |
+| Plugin | Settings → Budget tab → Daily call / token limit | Every rule, every project |
+| Project | Project menu → **Sensei budget** | Every rule in that project |
 | Rule | Rule form → Daily call / token limit | That rule |
+
+They are checked narrowest-first — project, then rule/plugin — so the skip message
+names the ceiling that actually stopped the run. A project row with both numbers at
+0 is not a ceiling at all, and a project without a row inherits the plugin budget,
+which is what every installation had before project budgets existed. The project
+page shows today's calls and tokens from the same rows the gate counts, so it
+cannot disagree with it. Editing it needs **Manage Sensei budget** on the project.
 
 A rule limit of 0 defers to the plugin limit; a plugin limit of 0 means unlimited.
 Only runs that actually called the provider are counted — `skipped` runs are not, so
@@ -1341,7 +1371,7 @@ record, which is why it is a command and not a callback.
 | Issue subject and description | Yes |
 | Issue comments (journals) | Yes |
 | Wiki pages | Yes |
-| Attachments | No — names only appear in prompts, never indexed content |
+| Attachments | **Text formats only** — `.txt`, `.text`, `.md`, `.markdown`, `.csv`, `.log`, `.json`, `.yml`, `.yaml`, read up to 20 kB. A PDF, DOCX or image is skipped, not sent as bytes: the plugin adds no parser and guessing would embed binary noise |
 | Time entries, projects | No |
 
 ---
@@ -1569,6 +1599,41 @@ really serves — the honest answer, rather than what the configuration claims.
 Discovery happens on first use, never at boot, so a server that is down cannot stop
 Redmine from starting. A failure is logged and skipped.
 
+### 35.0 Several servers, and the JSON alternative
+
+Any number of servers can be configured at once. The rows on this page and the
+**Additional MCP servers (JSON)** field on the MCP tab are **added together**, so
+one installation can mix the two. Each server keeps its own prefix, and a tool is
+registered as `prefix + name`, which is what stops two servers from colliding.
+
+```json
+[
+  {"name": "issues", "url": "https://mcp.example.com/issues", "prefix": "issues__",
+   "token": "...", "instructions": "Look up and read issues."},
+  {"name": "local", "transport": "stdio", "command": "ruby", "arguments": ["server.rb"],
+   "prefix": "local__", "enabled": true}
+]
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `url` | HTTP only | Streamable HTTP endpoint |
+| `transport` | no | `http` (default) or `stdio` |
+| `command`, `arguments` | stdio only | The process to spawn; arguments may be an array or a space-separated string |
+| `token` | no | Bearer token, encrypted on save per entry |
+| `prefix` | no | Tool-name prefix; `mcp__` when omitted |
+| `instructions` | no | Prepended only when one of that server's tools is offered |
+| `enabled` | no | `false` or `"0"` skips the entry |
+
+Three behaviours worth knowing:
+
+- **One bad entry does not hide the others.** Each is validated alone; an
+  unparsable entry is logged and skipped.
+- **Unparsable JSON is ignored, not fatal.** The whole list is skipped and a
+  warning is logged, so a typo cannot stop an analysis.
+- **The switch still governs.** Nothing in the JSON list is used while **Use an
+  external MCP server** is off.
+
 ### 35.1 Validation rules
 
 | Field | Rule |
@@ -1622,6 +1687,7 @@ Granted per role, per project, at **Administration → Roles and permissions**.
 | `run_sensei_analysis` — Run Sensei analysis | Analyze now on an issue | Project module |
 | `use_sensei_chat` — Use Sensei chat | The Ask panel, its live answer stream, and inline completion | Project module |
 | `view_sensei_reports` — View Sensei reports | The project health report | Project module |
+| `manage_sensei_budget` — Manage Sensei budget | The project's daily call and token ceiling | Project module |
 | Plugin administration | Settings, rules, budgets, prune, MCP switches, skills, MCP servers | Redmine admin only |
 
 Two rules worth knowing:
@@ -1701,8 +1767,20 @@ Comments and neighbouring issues are filtered with `Journal.visible` /
 `Issue.visible` for the **rule's author**, so private issues and private notes are
 never sent.
 
-It does **not** send: attachment contents, users' email addresses, time entries,
-other projects' data, or anything the rule's author cannot see.
+It does **not** send: attachment contents beyond what is described below, users'
+email addresses, time entries, other projects' data, or anything the rule's author
+cannot see.
+
+**What stays behind.** Nothing sent is stored, unless **Archive the prompt on every
+run** is on. Then the exact message list is written to `sensei_runs.prompt_text`,
+capped at 64 000 characters, shown collapsed on the runs screen, and deleted with
+the run by `redmine_sensei:prune`. That column holds issue text verbatim, so treat a
+database dump as carrying issue content — it always did for `sensei_proposals`, and
+this setting makes it explicit for prompts too.
+
+**Attachments.** Retrieval indexes the *text* of text-format attachments only, read
+from disk during `redmine_sensei:index`; that text reaches the embedding endpoint,
+not the chat endpoint. A binary attachment is never read.
 
 ### 38.4 Blast-radius controls
 
@@ -1939,8 +2017,9 @@ See [§4](#4-requirements-and-compatibility).
 - English is the only shipped locale (the UI is fully translatable).
 - No GraphQL layer: Redmine has no GraphQL API.
 - Uninstalling drops the audit trail with the tables — export first.
-- Titan, Llama and Mistral tool calling on Bedrock is prompt-envelope emulation,
-  not native tool calling ([§8.5](#85-what-json-envelope-tool-calling-means)).
+- Titan tool calling on Bedrock remains prompt-envelope emulation, because AWS
+  offers no tool use for Titan Text; Llama and Mistral use the native Converse
+  contract ([§8.5](#85-tool-calling-on-bedrock-native-converse-and-one-fallback)).
 - Native Anthropic has no embeddings endpoint, so retrieval and semantic context
   are unavailable on that protocol.
 - Prompts are not stored; only field-level decisions and token counts are.
@@ -2014,9 +2093,10 @@ a `CHANGELOG.md` section, updates the version line in the README, and is tagged
 ## Appendix B. Demo data for screenshots
 
 `script/sensei_demo_data.rb` creates a disposable sample — project `sensei-demo`,
-three issues, one rule, one pending proposal, three runs — so screenshots and manual
-walkthroughs show real rows instead of empty tables. Everything it creates carries
-the same `sensei-demo` token.
+three issues, one rule, one pending proposal, three runs and two external MCP
+servers — so screenshots and manual walkthroughs show real rows instead of empty
+tables. Everything it creates carries the same `sensei-demo` token. Both MCP
+servers are disabled, so nothing is contacted.
 
 ```sh
 bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb add
@@ -2025,8 +2105,8 @@ bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb remove
 
 `add` calls the removal first, so running it twice leaves one copy. `remove` deletes
 exactly what the seeding created, including the demo role it adds for the screenshot
-account. It never touches usage counters, the audit rows of real proposals, or any
-other project. Use `RAILS_ENV=production` when photographing a production-mode
+account. It never touches usage counters, the audit rows of real proposals, the
+plugin settings, or any other project. Use `RAILS_ENV=production` when photographing a production-mode
 instance.
 
 Screenshots in this manual come from that data:

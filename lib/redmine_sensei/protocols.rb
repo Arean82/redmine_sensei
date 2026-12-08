@@ -985,16 +985,48 @@ module RedmineSensei
         model.to_s.start_with?('cohere.')
       end
 
-      # Claude and Cohere carry a tool schema natively. Titan, Llama and Mistral
-      # have no tools field in their Bedrock bodies, so they get the documented
-      # JSON envelope below instead: the prompt lists the tools and the reply is
-      # parsed back into the same normalised call the loop already executes.
+      # Bedrock's Converse API is family-agnostic: `toolConfig` in, `toolUse`
+      # blocks out. Llama and Mistral support it, so their tool calls are native
+      # and no prompt is bent to carry a JSON envelope. Titan Text has no tool
+      # support at all upstream, so it keeps the envelope; Cohere keeps its own
+      # `tools` field on invoke, which already works and needs no change.
+      CONVERSE_FAMILIES = %i[llama mistral].freeze
+
+      def converse_enabled?
+        RedmineSensei.settings['bedrock_converse_tools'].to_s != '0'
+      end
+
+      # Streaming keeps the invoke path: Converse streams a different event shape,
+      # and every streaming caller here is a chat surface with no tools.
+      def converse?(model, tools, stream: false)
+        return false if stream
+        return false unless converse_enabled?
+        return false if Array(tools).empty?
+
+        CONVERSE_FAMILIES.include?(family_of(model))
+      end
+
+      def converse_url(endpoint, model)
+        "#{endpoint.to_s.chomp('/')}/model/#{model}/converse"
+      end
+
+      # The adapter owns the path, and Converse and Invoke disagree on it, so the
+      # client asks rather than assuming.
+      def request_target(endpoint, model, tools = nil, stream: false)
+        return converse_url(endpoint, model) if converse?(model, tools, :stream => stream)
+
+        url(endpoint, model)
+      end
+
       def native_tools?(model)
+        return true if CONVERSE_FAMILIES.include?(family_of(model)) && converse_enabled?
+
         %i[anthropic cohere].include?(family_of(model))
       end
 
       def emulated_tools?(model)
         return false unless RedmineSensei.settings['bedrock_envelope_tools'].to_s != '0'
+        return false if CONVERSE_FAMILIES.include?(family_of(model)) && converse_enabled?
 
         %i[titan llama mistral].include?(family_of(model))
       end
@@ -1041,10 +1073,14 @@ module RedmineSensei
               :temperature => temperature
             } }.to_json
         when :llama
+          return converse_body(messages, tools, max_tokens, temperature) if converse?(model, tools)
+
           { :prompt => prompt_with_tools(messages, tools, max_tokens),
             :max_gen_len => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
             :temperature => temperature }.to_json
         when :mistral
+          return converse_body(messages, tools, max_tokens, temperature) if converse?(model, tools)
+
           { :prompt => prompt_with_tools(messages, tools, max_tokens),
             :max_tokens => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
             :temperature => temperature }.to_json
@@ -1061,8 +1097,58 @@ module RedmineSensei
         end
       end
 
-      # Titan, Llama and Mistral: the tools go into the prompt as JSON Schema and
-      # the reply is read back by parse.
+      # Converse request shape: a role-tagged message array, the system turns
+      # hoisted, and the tools as toolSpec entries. Bedrock normalises this for
+      # every family that supports tool use, so no family-specific key appears here.
+      def converse_body(messages, tools, max_tokens, temperature)
+        system = Array(messages).select { |message| Protocols.role_of(message) == 'system' }
+        turns = Array(messages).reject { |message| Protocols.role_of(message) == 'system' }
+
+        payload = {
+          :messages => turns.map do |message|
+            role = Protocols.role_of(message) == 'assistant' ? 'assistant' : 'user'
+            { :role => role, :content => [{ :text => Protocols.text_of(message) }] }
+          end,
+          :inferenceConfig => { :maxTokens => max_tokens.to_i.positive? ? max_tokens.to_i : 512,
+                                :temperature => temperature }
+        }
+        payload[:system] = system.map { |message| { :text => Protocols.text_of(message) } } if system.any?
+        payload[:toolConfig] = { :tools => Array(tools).map { |tool| { :toolSpec => tool_spec(tool) } } }
+        payload.to_json
+      end
+
+      def tool_spec(tool)
+        function = tool_function(tool)
+        schema = function['parameters']
+        schema = { 'type' => 'object', 'properties' => {} } unless schema.is_a?(Hash) && schema.any?
+        { :name => function['name'].to_s,
+          :description => function['description'].to_s,
+          :inputSchema => { :json => schema } }
+      end
+
+      # Converse replies with content blocks; text and toolUse live side by side, so
+      # one answer can both explain itself and call a tool.
+      def parse_converse(body, model:, latency:)
+        parts = Array(body.dig('output', 'message', 'content'))
+        text = parts.map { |part| part['text'] }.compact.join
+        calls = parts.filter_map do |part|
+          use = part['toolUse']
+          next nil unless use.is_a?(Hash)
+
+          Protocols.normalised_call(use['toolUseId'], use['name'], use['input'] || {})
+        end
+        usage = body['usage'] || {}
+
+        LlmClient::Response.new(:content => text.empty? ? nil : text, :model => model,
+                                :prompt_tokens => usage['inputTokens'],
+                                :completion_tokens => usage['outputTokens'],
+                                :latency_ms => latency,
+                                :tool_calls => calls.empty? ? nil : calls)
+      end
+
+      # Titan keeps the envelope: the prompt lists the tools as JSON Schema and the
+      # reply is read back by parse. Llama and Mistral only reach here when Converse
+      # is turned off in the settings.
       def prompt_with_tools(messages, tools, _max_tokens)
         base = prompt_of(messages)
         return base if Array(tools).empty?
@@ -1121,6 +1207,9 @@ module RedmineSensei
       end
 
       def parse(body, model:, latency:)
+        return parse_converse(body, :model => model, :latency => latency) if
+          body.is_a?(Hash) && body['output'].is_a?(Hash)
+
         case family_of(model)
         when :anthropic then Anthropic.parse(body, :model => model, :latency => latency)
         when :titan

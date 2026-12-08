@@ -2,10 +2,11 @@
 
 # Demo data for screenshots, and the matching removal.
 #
-# Everything it creates is marked: the project identifier, the rule name and the
-# issue subjects all carry the same token, so `remove` can delete exactly what
-# `add` created and nothing else. It never touches usage counters, audit rows of
-# real proposals, or any other project.
+# Everything it creates is marked: the project identifier, the rule name, the
+# issue subjects and the MCP server names all carry the same token, so `remove`
+# can delete exactly what `add` created and nothing else. It never touches usage
+# counters, audit rows of real proposals, the plugin settings, or any other
+# project.
 #
 #   bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb add
 #   bin/rails runner plugins/redmine_sensei/script/sensei_demo_data.rb remove
@@ -16,11 +17,14 @@ PROJECT_NAME = 'Sensei demo'
 RULE_NAME = 'Sensei demo triage'
 SUBJECT_PREFIX = "[#{TOKEN}] "
 DEMO_ROLE_NAME = 'Sensei demo'
+MCP_NAME_PREFIX = "#{TOKEN}-"
 
 def remove!
   project = Project.find_by(:identifier => PROJECT_IDENTIFIER)
   rule = SenseiRule.find_by(:name => RULE_NAME)
   issue_ids = Issue.where('subject LIKE ?', "#{SUBJECT_PREFIX}%").pluck(:id)
+
+  SenseiMcpServer.where('name LIKE ?', "#{MCP_NAME_PREFIX}%").delete_all
 
   SenseiProposal.where(:issue_id => issue_ids).delete_all if issue_ids.any?
   SenseiProposal.where(:rule_id => rule.id).delete_all if rule
@@ -101,8 +105,24 @@ def add!
                     :model => 'demo-model', :created_at => Time.current - 2.minutes,
                     :error_message => 'pending proposal limit reached for this issue')
 
-  puts format('created project %s, %d issues, rule %d, proposal %d, 3 runs',
-              project.identifier, issues.size, rule.id, proposal.id)
+  # Two external MCP servers, so the MCP tab and the servers page show a real
+  # list rather than an empty table. They are disabled: a screenshot must not
+  # make the instance try to reach a host that does not exist, and discovery is
+  # lazy, so an enabled fake would only log a connection error on first use.
+  mcp_servers = [
+    { :name => "#{MCP_NAME_PREFIX}issues", :transport => 'http',
+      :url => 'https://mcp.example.com/issues', :prefix => 'issues__',
+      :instructions => 'Look up and read issues by id or by query.' },
+    { :name => "#{MCP_NAME_PREFIX}wiki", :transport => 'http',
+      :url => 'https://mcp.example.com/wiki', :prefix => 'wiki__',
+      :instructions => 'Search and read wiki pages of the current project.' }
+  ].map do |attributes|
+    SenseiMcpServer.create!(attributes.merge(:enabled => false, :cache_minutes => 10, :timeout => 5,
+                                             :read_only => true))
+  end
+
+  puts format('created project %s, %d issues, rule %d, proposal %d, 3 runs, %d MCP servers',
+              project.identifier, issues.size, rule.id, proposal.id, mcp_servers.size)
 end
 
 case ARGV.first.to_s

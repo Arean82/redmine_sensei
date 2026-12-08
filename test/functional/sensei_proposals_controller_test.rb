@@ -127,6 +127,24 @@ class SenseiProposalsControllerTest < ActionController::TestCase
     assert_equal 'applied', second.reload.status
   end
 
+  def test_bulk_revert_restores_every_selected_proposal
+    original = @issue.priority_id
+    post :approve, :params => { :id => @proposal.id }
+    assert_equal 'applied', @proposal.reload.status
+
+    post :bulk, :params => { :ids => [@proposal.id], :operation => 'revert' }
+
+    assert_response :redirect
+    assert_equal original, @issue.reload.priority_id
+    assert_equal 'reverted', @proposal.reload.status
+  end
+
+  def test_bulk_revert_refuses_a_proposal_that_was_never_applied
+    post :bulk, :params => { :ids => [@proposal.id], :operation => 'revert' }
+
+    assert_not_equal 'reverted', @proposal.reload.status
+  end
+
   def test_bulk_reports_a_failure_without_stopping_the_others
     other = Issue.find(2)
     # A baseline that does not match the issue makes this one stale on apply.

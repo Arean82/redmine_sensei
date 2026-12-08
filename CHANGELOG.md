@@ -33,10 +33,57 @@ commit.
 - With Sensei on but the endpoint or model empty, a warning above the tabs links to
   the Provider tab. A notice, not a lock — a half-configured instance stays
   editable.
+- **Bulk revert.** The proposals screen could approve or reject a selection but
+  not undo one. `revert` is now a third bulk operation and goes through the same
+  `Applier#revert!` guard, so a proposal whose issue has changed since the write is
+  still refused individually rather than corrupting the batch.
+- **Several external MCP servers, from the settings form.** The MCP tab gained an
+  optional JSON list (`mcp_client_servers`) for installations that cannot use the
+  admin page. It is **added to** the servers on the MCP servers page, not a
+  replacement, and each entry is validated on its own: one bad entry is logged and
+  skipped, unparsable JSON is ignored with a warning, and an entry with `enabled`
+  `false` is not used. Nothing in the list is consumed while the client switch is
+  off. The bearer token of each entry is encrypted on save.
+- The demo script now seeds two external MCP servers so the servers page shows a
+  real list in screenshots; both are disabled and both are removed by `remove`.
+
+- **Prompt archive, opt-in.** `store_prompts` stores the exact message list sent to
+  the provider on the run row, capped at 64 000 characters and shown collapsed on
+  the runs screen, so an auditor can answer "what was sent" without a log dive. Off
+  by default: it is the largest and most sensitive column the plugin writes. Prune
+  deletes it with the run.
+- **Per-project budget.** `sensei_project_budgets` adds a daily ceiling between the
+  plugin and per-rule ones, managed at **Project menu → Sensei budget** under a new
+  `manage_sensei_budget` permission, with today's usage shown from the same rows the
+  gate counts. `sensei_runs` gains `project_id` so a project-target run is counted
+  too. Limits are checked narrowest-first and the skip message names the ceiling
+  that stopped the run.
+- **Text attachments in the retrieval index.** `.txt`, `.text`, `.md`, `.markdown`,
+  `.csv`, `.log`, `.json`, `.yml` and `.yaml` bodies up to 20 kB are embedded as a
+  new `attachment` kind. A PDF, DOCX or image is skipped rather than sent as bytes,
+  because the plugin adds no parser.
+
+- **Native tool calling on Llama and Mistral via Bedrock Converse.** Tool requests
+  for those two families now go to `/model/{id}/converse` with a standard
+  `toolConfig.tools[].toolSpec`, and `toolUse` blocks come back normalised into the
+  same call shape the loop already executes — no prompt-bending, no reply parsing.
+  `bedrock_converse_tools` (on by default) controls it; a model id that rejects
+  `toolConfig` falls back to the envelope. Titan keeps the envelope because AWS
+  offers no tool use for Titan Text at all. Streaming is unchanged: it keeps
+  `invoke-with-response-stream`, since Converse streams a different event shape and
+  no streaming surface here sends tools.
+- The client asks the adapter for its path (`request_target`) instead of assuming
+  one URL per protocol.
 
 ### Fixed
 - The settings partial had a stray `</p>` after the MCP-client fieldset, which
   closed an element that was never opened.
+- The additional-server field shipped with a hardcoded English label and hint;
+  both are locale keys now.
+- `scheduled_batch_limit` and `mcp_instructions` were read by the code but had no
+  control anywhere in the UI, so the manual had to describe console-only settings.
+  Both have fields now: the sweep limit on the Budget tab, the client instructions
+  on the MCP tab.
 - The Bedrock JSON-envelope switch now follows the protocol select like the AWS
   credentials block already did; before, it stayed visible for every provider.
 
@@ -84,7 +131,7 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 
 ### Verified
 - Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
-  613 runs, 1688 assertions, 0 failures, 0 errors, 0 skips.
+  648 runs, 1793 assertions, 0 failures, 0 errors, 0 skips.
 
 ### Added
 
