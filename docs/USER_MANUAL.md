@@ -602,6 +602,34 @@ one answered.
 merged with `RedmineSensei::DEFAULT_SETTINGS` on read, so a missing key behaves as
 its default rather than as `nil`.
 
+### 9.0 The six tabs
+
+The settings page is one form split into six tabs. The tab is part of the URL
+(`?tab=provider`), so a link can open the page on a particular tab.
+
+| Tab | Holds | Section |
+| --- | --- | --- |
+| **General** | Enabled, Mode | [§9.1](#91-core) |
+| **Provider** | Endpoint, protocol, API key, model and model routing, sampling, AWS credentials, the Bedrock envelope switch | [§9.2](#92-provider), [§9.3](#93-model-routing), [§9.4](#94-bedrock) |
+| **Behaviour** | Instructions, pending and journal limits, second pass, auto-apply floor, learning, tool limits, multi-agent, dry run | [§9.5](#95-analysis-behaviour) |
+| **Retrieval** | Semantic context, embedding model, similarity, vector store, Qdrant | [§9.6](#96-retrieval-and-embeddings) |
+| **MCP** | The endpoint switch, and the external-server client block | [§9.9](#99-mcp-and-external-data) |
+| **Budget and retention** | Daily call and token limits, per-user questions, retention, prune | [§9.7](#97-cost-control), [§9.8](#98-retention) |
+
+Three rules about the tabs, all deliberate:
+
+- **Every tab is submitted.** The panels are hidden, never removed, because
+  Redmine replaces the whole settings hash on save: a field that is not posted
+  would be reset to its default. Nothing on this page is ever `disabled` for the
+  same reason — a disabled field is not posted either.
+- **Off means one tab.** While **Enable Sensei** is off, only **General** is
+  offered and a warning says to tick it and Apply; the other five tabs appear
+  afterwards. The panels are hidden, never removed, so nothing is reset on save.
+- **Configured-but-incomplete is a notice, not a lock.** With Sensei on but the
+  endpoint or model empty, a warning above the tabs links to **Provider**. The
+  remaining fields stay editable, so a rule author can write instructions before
+  the provider is bought.
+
 ### 9.1 Core
 
 | Setting | Key | Default | What it does |

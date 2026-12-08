@@ -23,6 +23,115 @@ class SenseiAdminTest < ActionController::TestCase
     assert_includes @response.body, I18n.t(:label_sensei_models_empty)
   end
 
+  def test_settings_page_is_split_into_tabs
+    enable_sensei
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    %w[general provider behaviour retrieval mcp budget].each do |name|
+      assert_select "a#tab-#{name}"
+      assert_select "div#tab-content-#{name}.tab-content", 1
+    end
+    # One tab is visible at a time, and the default is the first.
+    assert_select 'div#tab-content-general[style]', 0
+    assert_select 'div#tab-content-provider[style*="display: none"]', 1
+  end
+
+  def test_disabled_plugin_offers_only_the_general_tab
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '0' }
+    Setting.clear_cache
+
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'a#tab-general', 1
+    %w[provider behaviour retrieval mcp budget].each do |name|
+      assert_select "a#tab-#{name}", 0
+      # Hidden, never removed: a removed panel would not be posted, so saving
+      # would reset every value on it.
+      assert_select "div#tab-content-#{name}.tab-content", 1
+      assert_select "div#tab-content-#{name}[style*=\"display: none\"]", 1
+    end
+    assert_select 'div[data-sensei-not-configured]', 1
+    assert_includes @response.body, I18n.t(:label_sensei_not_configured_disabled)
+  end
+
+  def test_disabled_plugin_ignores_a_tab_query_parameter
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '0' }
+    Setting.clear_cache
+
+    get :plugin, :params => { :id => 'redmine_sensei', :tab => 'provider' }
+
+    assert_response :success
+    assert_select 'a#tab-general.selected'
+    assert_select 'div#tab-content-provider[style*="display: none"]', 1
+  end
+
+  def test_every_tab_field_is_in_the_dom_even_when_hidden
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    # Redmine replaces the whole settings hash on save, so a field that is not in
+    # the posted body is reset to its default. Hiding a tab must never remove it.
+    assert_select 'input[name="settings[endpoint]"]'
+    assert_select 'input[name="settings[dry_run]"]'
+    assert_select 'textarea[name="settings[system_instructions]"]'
+    assert_select 'input[name="settings[semantic_context]"]'
+    assert_select 'input[name="settings[mcp_enabled]"]'
+    assert_select 'input[name="settings[daily_call_limit]"]'
+    assert_select 'div.tab-content input[name="settings[retention_days]"]'
+  end
+
+  def test_tab_query_parameter_selects_that_panel
+    enable_sensei
+    get :plugin, :params => { :id => 'redmine_sensei', :tab => 'budget' }
+
+    assert_response :success
+    assert_select 'a#tab-budget.selected'
+    assert_select 'div#tab-content-budget[style]', 0
+    assert_select 'div#tab-content-general[style*="display: none"]', 1
+  end
+
+  def test_unknown_tab_falls_back_to_general
+    get :plugin, :params => { :id => 'redmine_sensei', :tab => 'nonsense' }
+
+    assert_response :success
+    assert_select 'a#tab-general.selected'
+    assert_select 'div#tab-content-general[style]', 0
+  end
+
+  def test_unconfigured_plugin_shows_a_notice_linking_to_the_provider_tab
+    Setting['plugin_redmine_sensei'] = { 'enabled' => '1' }
+    Setting.clear_cache
+
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'div[data-sensei-not-configured]', 1
+    assert_select 'div[data-sensei-not-configured] a[href*="tab=provider"]'
+    # A notice, not a lock: the fields stay editable.
+    assert_select 'input[name="settings[endpoint]"][disabled]', 0
+    assert_select 'input[name="settings[model]"][disabled]', 0
+  end
+
+  def enable_sensei(extra = {})
+    Setting['plugin_redmine_sensei'] = {
+      'enabled' => '1', 'endpoint' => 'https://api.example.com/v1', 'model' => 'gpt-4o-mini'
+    }.merge(extra)
+    Setting.clear_cache
+  end
+
+  def test_configured_plugin_shows_no_notice
+    Setting['plugin_redmine_sensei'] = {
+      'enabled' => '1', 'endpoint' => 'https://api.example.com/v1', 'model' => 'gpt-4o-mini'
+    }
+    Setting.clear_cache
+
+    get :plugin, :params => { :id => 'redmine_sensei' }
+
+    assert_response :success
+    assert_select 'div[data-sensei-not-configured]', 0
+  end
+
   def test_prune_controls_are_on_the_settings_page
     get :plugin, :params => { :id => 'redmine_sensei' }
 

@@ -17,6 +17,29 @@ in *Administration → Plugins* is always this one. A release bumps that constan
 adds a section here, and updates the version line in the README — in the same
 commit.
 
+## [Unreleased]
+
+### Changed
+- **The plugin settings page is split into six tabs** — General, Provider,
+  Behaviour, Retrieval, MCP, and Budget and retention — instead of one column of
+  about forty-five fields. The tab is in the URL (`?tab=provider`), so a link can
+  open a particular panel. Every panel is rendered and submitted on save: Redmine
+  replaces the whole settings hash (`SettingsController#plugin`), so a field that
+  is not posted would be reset to its default. Nothing on the page is `disabled`
+  for that reason.
+- While **Enable Sensei** is off, only the **General** tab is offered; the other
+  five appear after it is enabled and saved. Their panels stay in the DOM, hidden,
+  so a save cannot reset them.
+- With Sensei on but the endpoint or model empty, a warning above the tabs links to
+  the Provider tab. A notice, not a lock — a half-configured instance stays
+  editable.
+
+### Fixed
+- The settings partial had a stray `</p>` after the MCP-client fieldset, which
+  closed an element that was never opened.
+- The Bedrock JSON-envelope switch now follows the protocol select like the AWS
+  credentials block already did; before, it stayed visible for every provider.
+
 ## [1.6.0] - 2026-12-07
 
 The AI-first release: two modes, an Ask panel, retrieval, skills and read-only
@@ -61,7 +84,7 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 
 ### Verified
 - Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
-  605 runs, 1612 assertions, 0 failures, 0 errors, 0 skips.
+  613 runs, 1688 assertions, 0 failures, 0 errors, 0 skips.
 
 ### Added
 

@@ -100,10 +100,13 @@
   function initProtocolFields() {
     var select = document.querySelector('[name="settings[protocol]"]');
     var box = document.querySelector('[data-sensei-aws-fields]');
-    if (!select || !box) { return; }
+    var envelope = document.querySelector('[data-sensei-bedrock-envelope-row]');
+    if (!select || (!box && !envelope)) { return; }
 
     function refresh() {
-      box.style.display = select.value === 'bedrock' ? '' : 'none';
+      var bedrock = select.value === 'bedrock';
+      if (box) { box.style.display = bedrock ? '' : 'none'; }
+      if (envelope) { envelope.style.display = bedrock ? '' : 'none'; }
     }
 
     select.addEventListener('change', refresh);

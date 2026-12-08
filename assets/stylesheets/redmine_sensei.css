@@ -152,3 +152,10 @@ table.sensei-decisions td { border: 0; padding: 0 .4em 0 0; white-space: nowrap;
 .sensei-chat-live[data-sensei-state="streaming"] { color: #555; }
 .sensei-chat-live[data-sensei-state="error"] { color: #a94442; }
 .sensei-chat-proposal { margin-top: .5em; }
+
+/* Settings tabs. Redmine already styles the .tabs strip; the panels only need
+   vertical spacing, because their visibility is driven by the inline style that
+   Redmine's showTab() rewrites. */
+.sensei-settings-tabs { margin-top: 1em; }
+.sensei-settings-tabs .tab-content > .box { margin-top: 0; }
+.sensei-not-configured { margin-bottom: 1em; }

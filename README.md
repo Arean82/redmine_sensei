@@ -308,6 +308,17 @@ Production is unaffected either way — it does not load `listen`.
 
 **Administration → Plugins → Redmine Sensei → Configure**
 
+The page is split into six tabs — **General**, **Provider**, **Behaviour**,
+**Retrieval**, **MCP**, **Budget and retention** — so the provider block stops
+sitting between the switch and the budgets. Every tab is in the page and is
+submitted on save, so switching tabs never loses a value.
+
+While **Enable Sensei** is off, only the **General** tab is offered; the other
+five appear once it is enabled and saved. Their panels are hidden rather than
+removed, because a field that is not posted is reset on save. With it on but the
+endpoint or model unset, a warning above the tabs links straight to **Provider** —
+a notice, not a lock.
+
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | Enable Sensei | off | Master switch; nothing is analysed while off |
@@ -606,7 +617,7 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 interpreters — Ruby 3.3.8, 3.4.8 and 4.0.1:
 
 ```
-605 runs, 1612 assertions, 0 failures, 0 errors, 0 skips
+613 runs, 1688 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh

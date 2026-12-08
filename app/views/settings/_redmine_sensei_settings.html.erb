@@ -1,344 +1,406 @@
 <%# Defaults are merged into the stored values: a fresh install shows the values
     it will actually use, not empty fields. This partial renders inside Redmine's
-    settings form, so it must not contain a <form> of its own. %>
+    settings form, so it must not contain a <form> of its own.
+
+    Every panel stays in the DOM. Redmine's SettingsController#plugin replaces the
+    whole settings hash with what was posted, so an input that is not submitted —
+    hidden by a style is fine, disabled is not — would be reset to its default on
+    save. For the same reason nothing here is ever disabled. %>
 <% settings = RedmineSensei.settings %>
-<div class="box tabular">
-  <p data-sensei-enabled-row>
-    <label for="settings_enabled"><%= l(:label_sensei_enabled) %></label>
-    <%= check_box_tag 'settings[enabled]', '1', settings['enabled'].to_s == '1', :data => { :sensei_enabled_toggle => true } %>
-    <em class="info"><%= l(:label_sensei_enabled_info) %></em>
-  </p>
+<% configured = settings['enabled'].to_s == '1' && settings['endpoint'].to_s.strip.present? && settings['model'].to_s.strip.present? %>
+<% tabs = %w[general provider behaviour retrieval mcp budget] %>
+<% enabled = settings['enabled'].to_s == '1' %>
+<% selected = params[:tab].to_s %>
+<% selected = 'general' unless tabs.include?(selected) %>
+<%# While Sensei is off only General is offered. The other panels are hidden, not
+    disabled: a disabled input is not posted, and Redmine replaces the whole
+    settings hash on save, so every value on them would be reset to its default.
+    The panels stay in the DOM either way. %>
+<% tab_links = enabled ? tabs : ['general'] %>
+<% selected = 'general' unless tab_links.include?(selected) %>
 
-  <p class="sensei-mode-row" data-sensei-mode-row>
-    <label for="settings_mode"><%= l(:label_sensei_mode) %></label>
-    <%= select_tag 'settings[mode]',
-                   options_for_select(
-                     RedmineSensei::MODES.map { |mode| [l("sensei.mode.#{mode}"), mode] },
-                     RedmineSensei.mode(settings)
-                   ) %>
-    <em class="info"><%= l(:label_sensei_mode_info) %></em>
-    <em class="info"><%= l(:label_sensei_mode_ai_first_pending) %></em>
-  </p>
+<div class="tabs">
+  <ul>
+    <% tab_links.each do |name| %>
+      <li>
+        <%= link_to l("label_sensei_tab_#{name}"),
+                    { :tab => name },
+                    :id => "tab-#{name}",
+                    :class => (name == selected ? 'selected' : nil),
+                    :onclick => "showTab('#{name}', this.href); return false;" %>
+      </li>
+    <% end %>
+  </ul>
+</div>
 
-  <hr>
+<%# Written once, above the tabs, so it is visible whichever tab is open. It is a
+    notice rather than a lock: a half-configured provider still has to be
+    editable, and the fields that make analysis possible live on the Provider
+    tab. %>
+<% if !enabled %>
+  <div class="flash warning sensei-not-configured" data-sensei-not-configured>
+    <%= sprite_icon('warning') %>
+    <%= l(:label_sensei_not_configured_disabled) %>
+  </div>
+<% elsif !configured %>
+  <div class="flash warning sensei-not-configured" data-sensei-not-configured>
+    <%= sprite_icon('warning') %>
+    <%= link_to l(:label_sensei_not_configured), { :tab => 'provider' },
+                :onclick => "showTab('provider', this.href); return false;" %>
+  </div>
+<% end %>
 
-  <p>
-    <label for="settings_endpoint"><%= l(:label_sensei_endpoint) %></label>
-    <%= text_field_tag 'settings[endpoint]', settings['endpoint'], :size => 70 %>
-    <em class="info"><%= l(:label_sensei_endpoint_info) %></em>
-  </p>
+<div class="sensei-settings-tabs">
+  <div id="tab-content-general" class="tab-content"<%= raw(selected == 'general' ? '' : ' style="display: none;"') %>>
+    <div class="box tabular">
+      <p data-sensei-enabled-row>
+        <label for="settings_enabled"><%= l(:label_sensei_enabled) %></label>
+        <%= check_box_tag 'settings[enabled]', '1', settings['enabled'].to_s == '1', :data => { :sensei_enabled_toggle => true } %>
+        <em class="info"><%= l(:label_sensei_enabled_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_protocol"><%= l(:label_sensei_protocol) %></label>
-    <%= select_tag 'settings[protocol]',
-                   options_for_select([[l(:label_sensei_protocol_auto), RedmineSensei::Protocols::AUTO]] +
-                                      RedmineSensei.protocol_names.map { |name| [l("sensei.protocol.#{name}", :default => name), name] },
-                                      settings['protocol'].presence || RedmineSensei::Protocols::AUTO),
-                   :id => 'settings_protocol' %>
-    <em class="info"><%= l(:label_sensei_protocol_info) %></em>
-  </p>
+      <p class="sensei-mode-row" data-sensei-mode-row>
+        <label for="settings_mode"><%= l(:label_sensei_mode) %></label>
+        <%= select_tag 'settings[mode]',
+                       options_for_select(
+                         RedmineSensei::MODES.map { |mode| [l("sensei.mode.#{mode}"), mode] },
+                         RedmineSensei.mode(settings)
+                       ) %>
+        <em class="info"><%= l(:label_sensei_mode_info) %></em>
+        <em class="info"><%= l(:label_sensei_mode_ai_first_pending) %></em>
+      </p>
+    </div>
+  </div>
 
-  <p>
-    <label for="settings_max_output_tokens"><%= l(:label_sensei_max_output_tokens) %></label>
-    <%= text_field_tag 'settings[max_output_tokens]', settings['max_output_tokens'], :size => 6 %>
-    <em class="info"><%= l(:label_sensei_max_output_tokens_info) %></em>
-  </p>
+  <div id="tab-content-provider" class="tab-content"<%= raw(selected == 'provider' ? '' : ' style="display: none;"') %>>
+    <div class="box tabular">
+      <p>
+        <label for="settings_endpoint"><%= l(:label_sensei_endpoint) %></label>
+        <%= text_field_tag 'settings[endpoint]', settings['endpoint'], :size => 70 %>
+        <em class="info"><%= l(:label_sensei_endpoint_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_api_key"><%= l(:label_sensei_api_key) %></label>
-    <%= password_field_tag 'settings[api_key]', RedmineSensei.decrypt_api_key(settings['api_key'].to_s), :size => 50 %>
-    <em class="info"><%= l(:label_sensei_api_key_info) %></em>
-  </p>
+      <p>
+        <label for="settings_protocol"><%= l(:label_sensei_protocol) %></label>
+        <%= select_tag 'settings[protocol]',
+                       options_for_select([[l(:label_sensei_protocol_auto), RedmineSensei::Protocols::AUTO]] +
+                                          RedmineSensei.protocol_names.map { |name| [l("sensei.protocol.#{name}", :default => name), name] },
+                                          settings['protocol'].presence || RedmineSensei::Protocols::AUTO),
+                       :id => 'settings_protocol' %>
+        <em class="info"><%= l(:label_sensei_protocol_info) %></em>
+      </p>
 
-  <%# Hidden until Bedrock is chosen: the AWS fields belong to that provider and
-      nothing else, so auto does not show them either. %>
-  <fieldset class="box" data-sensei-aws-fields
-            style="<%= 'display: none;' unless settings['protocol'].to_s == 'bedrock' %>">
-    <legend><%= l(:label_sensei_aws_legend) %></legend>
-    <p>
-      <label for="settings_aws_region"><%= l(:label_sensei_aws_region) %></label>
-      <%= text_field_tag 'settings[aws_region]', settings['aws_region'], :size => 20 %>
-      <em class="info"><%= l(:label_sensei_aws_region_info) %></em>
-    </p>
-    <p>
-      <label for="settings_aws_access_key"><%= l(:label_sensei_aws_access_key) %></label>
-      <%= text_field_tag 'settings[aws_access_key]', RedmineSensei.decrypt_api_key(settings['aws_access_key'].to_s), :size => 40 %>
-    </p>
-    <p>
-      <label for="settings_aws_secret_key"><%= l(:label_sensei_aws_secret_key) %></label>
-      <%= password_field_tag 'settings[aws_secret_key]', RedmineSensei.decrypt_api_key(settings['aws_secret_key'].to_s), :size => 50 %>
-    </p>
-    <p>
-      <label for="settings_aws_session_token"><%= l(:label_sensei_aws_session_token) %></label>
-      <%= password_field_tag 'settings[aws_session_token]', settings['aws_session_token'], :size => 50 %>
-      <em class="info"><%= l(:label_sensei_aws_session_token_info) %></em>
-    </p>
-  </fieldset>
+      <p>
+        <label for="settings_api_key"><%= l(:label_sensei_api_key) %></label>
+        <%= password_field_tag 'settings[api_key]', RedmineSensei.decrypt_api_key(settings['api_key'].to_s), :size => 50 %>
+        <em class="info"><%= l(:label_sensei_api_key_info) %></em>
+      </p>
 
-  <% detected_models = RedmineSensei::ModelCatalog.cached(settings) %>
-  <% detected_at = RedmineSensei::ModelCatalog.cached_at(settings) %>
-  <p>
-    <label for="settings_model"><%= l(:label_sensei_model) %></label>
-    <%= text_field_tag 'settings[model]', settings['model'], :size => 40,
-                       :list => 'sensei-model-options' %>
-    <%= link_to l(:button_sensei_detect_models), sensei_models_path, :class => 'icon icon-reload' %>
-    <% if detected_models.any? %>
-      <datalist id="sensei-model-options">
-        <% detected_models.each do |model_name| %>
-          <option value="<%= h(model_name) %>"></option>
+      <p>
+        <label for="settings_max_output_tokens"><%= l(:label_sensei_max_output_tokens) %></label>
+        <%= text_field_tag 'settings[max_output_tokens]', settings['max_output_tokens'], :size => 6 %>
+        <em class="info"><%= l(:label_sensei_max_output_tokens_info) %></em>
+      </p>
+
+      <%# Hidden until Bedrock is chosen: the AWS fields belong to that provider and
+          nothing else, so auto does not show them either. %>
+      <fieldset class="box" data-sensei-aws-fields
+                style="<%= 'display: none;' unless settings['protocol'].to_s == 'bedrock' %>">
+        <legend><%= l(:label_sensei_aws_legend) %></legend>
+        <p>
+          <label for="settings_aws_region"><%= l(:label_sensei_aws_region) %></label>
+          <%= text_field_tag 'settings[aws_region]', settings['aws_region'], :size => 20 %>
+          <em class="info"><%= l(:label_sensei_aws_region_info) %></em>
+        </p>
+        <p>
+          <label for="settings_aws_access_key"><%= l(:label_sensei_aws_access_key) %></label>
+          <%= text_field_tag 'settings[aws_access_key]', RedmineSensei.decrypt_api_key(settings['aws_access_key'].to_s), :size => 40 %>
+        </p>
+        <p>
+          <label for="settings_aws_secret_key"><%= l(:label_sensei_aws_secret_key) %></label>
+          <%= password_field_tag 'settings[aws_secret_key]', RedmineSensei.decrypt_api_key(settings['aws_secret_key'].to_s), :size => 50 %>
+        </p>
+        <p>
+          <label for="settings_aws_session_token"><%= l(:label_sensei_aws_session_token) %></label>
+          <%= password_field_tag 'settings[aws_session_token]', settings['aws_session_token'], :size => 50 %>
+          <em class="info"><%= l(:label_sensei_aws_session_token_info) %></em>
+        </p>
+      </fieldset>
+
+      <p data-sensei-bedrock-envelope-row
+         style="<%= 'display: none;' unless settings['protocol'].to_s == 'bedrock' %>">
+        <label for="settings_bedrock_envelope_tools"><%= l(:label_sensei_bedrock_envelope_tools) %></label>
+        <%= check_box_tag 'settings[bedrock_envelope_tools]', '1', settings['bedrock_envelope_tools'].to_s != '0' %>
+        <em class="info"><%= l(:label_sensei_bedrock_envelope_tools_info) %></em>
+      </p>
+
+      <% detected_models = RedmineSensei::ModelCatalog.cached(settings) %>
+      <% detected_at = RedmineSensei::ModelCatalog.cached_at(settings) %>
+      <p>
+        <label for="settings_model"><%= l(:label_sensei_model) %></label>
+        <%= text_field_tag 'settings[model]', settings['model'], :size => 40,
+                           :list => 'sensei-model-options' %>
+        <%= link_to l(:button_sensei_detect_models), sensei_models_path, :class => 'icon icon-reload' %>
+        <% if detected_models.any? %>
+          <datalist id="sensei-model-options">
+            <% detected_models.each do |model_name| %>
+              <option value="<%= h(model_name) %>"></option>
+            <% end %>
+          </datalist>
+          <em class="info">
+            <%= l(:label_sensei_models_cached,
+                  :count => detected_models.size,
+                  :time => detected_at ? format_time(detected_at) : '-') %>
+          </em>
+        <% else %>
+          <em class="info"><%= l(:label_sensei_models_empty) %></em>
         <% end %>
-      </datalist>
-      <em class="info">
-        <%= l(:label_sensei_models_cached,
-              :count => detected_models.size,
-              :time => detected_at ? format_time(detected_at) : '-') %>
-      </em>
-    <% else %>
-      <em class="info"><%= l(:label_sensei_models_empty) %></em>
-    <% end %>
-  </p>
+      </p>
 
-  <p>
-    <label for="settings_model_fast"><%= l(:label_sensei_model_fast) %></label>
-    <%= text_field_tag 'settings[model_fast]', settings['model_fast'], :size => 40 %>
-    <em class="info"><%= l(:label_sensei_model_fast_info) %></em>
-  </p>
+      <p>
+        <label for="settings_model_fast"><%= l(:label_sensei_model_fast) %></label>
+        <%= text_field_tag 'settings[model_fast]', settings['model_fast'], :size => 40 %>
+        <em class="info"><%= l(:label_sensei_model_fast_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_model_fallback"><%= l(:label_sensei_model_fallback) %></label>
-    <%= text_field_tag 'settings[model_fallback]', settings['model_fallback'], :size => 40 %>
-    <em class="info"><%= l(:label_sensei_model_fallback_info) %></em>
-  </p>
+      <p>
+        <label for="settings_model_fallback"><%= l(:label_sensei_model_fallback) %></label>
+        <%= text_field_tag 'settings[model_fallback]', settings['model_fallback'], :size => 40 %>
+        <em class="info"><%= l(:label_sensei_model_fallback_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_temperature"><%= l(:label_sensei_temperature) %></label>
-    <%= text_field_tag 'settings[temperature]', settings['temperature'], :size => 5 %>
-  </p>
+      <p>
+        <label for="settings_temperature"><%= l(:label_sensei_temperature) %></label>
+        <%= text_field_tag 'settings[temperature]', settings['temperature'], :size => 5 %>
+      </p>
 
-  <p>
-    <label for="settings_request_timeout"><%= l(:label_sensei_request_timeout) %></label>
-    <%= text_field_tag 'settings[request_timeout]', settings['request_timeout'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_request_timeout_info) %></em>
-  </p>
+      <p>
+        <label for="settings_request_timeout"><%= l(:label_sensei_request_timeout) %></label>
+        <%= text_field_tag 'settings[request_timeout]', settings['request_timeout'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_request_timeout_info) %></em>
+      </p>
+    </div>
+  </div>
 
-  <p>
-    <label for="settings_system_instructions"><%= l(:label_sensei_system_instructions) %></label>
-    <%= text_area_tag 'settings[system_instructions]', settings['system_instructions'],
-                      :rows => 5, :cols => 70 %>
-    <em class="info"><%= l(:label_sensei_system_instructions_info) %></em>
-  </p>
+  <div id="tab-content-behaviour" class="tab-content"<%= raw(selected == 'behaviour' ? '' : ' style="display: none;"') %>>
+    <div class="box tabular">
+      <p>
+        <label for="settings_system_instructions"><%= l(:label_sensei_system_instructions) %></label>
+        <%= text_area_tag 'settings[system_instructions]', settings['system_instructions'],
+                          :rows => 5, :cols => 70 %>
+        <em class="info"><%= l(:label_sensei_system_instructions_info) %></em>
+      </p>
 
-  <hr>
+      <p>
+        <label for="settings_max_pending_proposals"><%= l(:label_sensei_max_pending_proposals) %></label>
+        <%= text_field_tag 'settings[max_pending_proposals]', settings['max_pending_proposals'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_max_pending_proposals_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_max_pending_proposals"><%= l(:label_sensei_max_pending_proposals) %></label>
-    <%= text_field_tag 'settings[max_pending_proposals]', settings['max_pending_proposals'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_max_pending_proposals_info) %></em>
-  </p>
+      <p>
+        <label for="settings_max_prompt_journals"><%= l(:label_sensei_max_prompt_journals) %></label>
+        <%= text_field_tag 'settings[max_prompt_journals]', settings['max_prompt_journals'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_max_prompt_journals_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_max_prompt_journals"><%= l(:label_sensei_max_prompt_journals) %></label>
-    <%= text_field_tag 'settings[max_prompt_journals]', settings['max_prompt_journals'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_max_prompt_journals_info) %></em>
-  </p>
+      <p>
+        <label for="settings_dry_run"><%= l(:label_sensei_dry_run) %></label>
+        <%= check_box_tag 'settings[dry_run]', '1', settings['dry_run'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_dry_run_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_dry_run"><%= l(:label_sensei_dry_run) %></label>
-    <%= check_box_tag 'settings[dry_run]', '1', settings['dry_run'].to_s == '1' %>
-    <em class="info"><%= l(:label_sensei_dry_run_info) %></em>
-  </p>
+      <p>
+        <label for="settings_self_critique"><%= l(:label_sensei_self_critique) %></label>
+        <%= check_box_tag 'settings[self_critique]', '1', settings['self_critique'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_self_critique_info) %></em>
+      </p>
 
-  <hr>
+      <p>
+        <label for="settings_auto_apply_min_confidence"><%= l(:label_sensei_auto_apply_min_confidence) %></label>
+        <%= text_field_tag 'settings[auto_apply_min_confidence]', settings['auto_apply_min_confidence'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_auto_apply_min_confidence_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_self_critique"><%= l(:label_sensei_self_critique) %></label>
-    <%= check_box_tag 'settings[self_critique]', '1', settings['self_critique'].to_s == '1' %>
-    <em class="info"><%= l(:label_sensei_self_critique_info) %></em>
-  </p>
+      <p>
+        <label for="settings_learn_from_feedback"><%= l(:label_sensei_learn_from_feedback) %></label>
+        <%= check_box_tag 'settings[learn_from_feedback]', '1', settings['learn_from_feedback'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_learn_from_feedback_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_auto_apply_min_confidence"><%= l(:label_sensei_auto_apply_min_confidence) %></label>
-    <%= text_field_tag 'settings[auto_apply_min_confidence]', settings['auto_apply_min_confidence'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_auto_apply_min_confidence_info) %></em>
-  </p>
+      <p>
+        <label for="settings_feedback_example_limit"><%= l(:label_sensei_feedback_example_limit) %></label>
+        <%= text_field_tag 'settings[feedback_example_limit]', settings['feedback_example_limit'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_feedback_example_limit_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_learn_from_feedback"><%= l(:label_sensei_learn_from_feedback) %></label>
-    <%= check_box_tag 'settings[learn_from_feedback]', '1', settings['learn_from_feedback'].to_s == '1' %>
-    <em class="info"><%= l(:label_sensei_learn_from_feedback_info) %></em>
-  </p>
+      <p>
+        <label for="settings_max_tool_calls"><%= l(:label_sensei_max_tool_calls) %></label>
+        <%= text_field_tag 'settings[max_tool_calls]', settings['max_tool_calls'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_max_tool_calls_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_feedback_example_limit"><%= l(:label_sensei_feedback_example_limit) %></label>
-    <%= text_field_tag 'settings[feedback_example_limit]', settings['feedback_example_limit'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_feedback_example_limit_info) %></em>
-  </p>
+      <p>
+        <label for="settings_tool_timeout"><%= l(:label_sensei_tool_timeout) %></label>
+        <%= text_field_tag 'settings[tool_timeout]', settings['tool_timeout'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_tool_timeout_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_max_tool_calls"><%= l(:label_sensei_max_tool_calls) %></label>
-    <%= text_field_tag 'settings[max_tool_calls]', settings['max_tool_calls'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_max_tool_calls_info) %></em>
-  </p>
+      <p>
+        <label for="settings_multi_agent"><%= l(:label_sensei_multi_agent) %></label>
+        <%= check_box_tag 'settings[multi_agent]', '1', settings['multi_agent'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_multi_agent_info) %></em>
+      </p>
+    </div>
+  </div>
 
-  <p>
-    <label for="settings_tool_timeout"><%= l(:label_sensei_tool_timeout) %></label>
-    <%= text_field_tag 'settings[tool_timeout]', settings['tool_timeout'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_tool_timeout_info) %></em>
-  </p>
+  <div id="tab-content-retrieval" class="tab-content"<%= raw(selected == 'retrieval' ? '' : ' style="display: none;"') %>>
+    <div class="box tabular">
+      <p>
+        <label for="settings_semantic_context"><%= l(:label_sensei_semantic_context) %></label>
+        <%= check_box_tag 'settings[semantic_context]', '1', settings['semantic_context'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_semantic_context_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_semantic_context"><%= l(:label_sensei_semantic_context) %></label>
-    <%= check_box_tag 'settings[semantic_context]', '1', settings['semantic_context'].to_s == '1' %>
-    <em class="info"><%= l(:label_sensei_semantic_context_info) %></em>
-  </p>
+      <p>
+        <label for="settings_embedding_model"><%= l(:label_sensei_embedding_model) %></label>
+        <%= text_field_tag 'settings[embedding_model]', settings['embedding_model'], :size => 40 %>
+        <em class="info"><%= l(:label_sensei_embedding_model_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_embedding_model"><%= l(:label_sensei_embedding_model) %></label>
-    <%= text_field_tag 'settings[embedding_model]', settings['embedding_model'], :size => 40 %>
-    <em class="info"><%= l(:label_sensei_embedding_model_info) %></em>
-  </p>
+      <p>
+        <label for="settings_similarity_threshold"><%= l(:label_sensei_similarity_threshold) %></label>
+        <%= text_field_tag 'settings[similarity_threshold]', settings['similarity_threshold'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_similarity_threshold_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_similarity_threshold"><%= l(:label_sensei_similarity_threshold) %></label>
-    <%= text_field_tag 'settings[similarity_threshold]', settings['similarity_threshold'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_similarity_threshold_info) %></em>
-  </p>
+      <p>
+        <label for="settings_similarity_examples"><%= l(:label_sensei_similarity_examples) %></label>
+        <%= text_field_tag 'settings[similarity_examples]', settings['similarity_examples'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_similarity_examples_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_similarity_examples"><%= l(:label_sensei_similarity_examples) %></label>
-    <%= text_field_tag 'settings[similarity_examples]', settings['similarity_examples'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_similarity_examples_info) %></em>
-  </p>
+      <fieldset class="box">
+        <legend><%= l(:label_sensei_vector_store_legend) %></legend>
+        <p>
+          <label for="settings_vector_store"><%= l(:label_sensei_vector_store) %></label>
+          <%= select_tag 'settings[vector_store]',
+                         options_for_select([[l('sensei.vector_store.internal'), 'internal'],
+                                             [l('sensei.vector_store.qdrant'), 'qdrant']],
+                                            settings['vector_store'].presence || 'internal') %>
+          <em class="info"><%= l(:label_sensei_vector_store_info) %></em>
+        </p>
+        <p>
+          <label for="settings_qdrant_url"><%= l(:label_sensei_qdrant_url) %></label>
+          <%= text_field_tag 'settings[qdrant_url]', settings['qdrant_url'], :size => 50 %>
+          <em class="info"><%= l(:label_sensei_qdrant_url_info) %></em>
+        </p>
+        <p>
+          <label for="settings_qdrant_collection"><%= l(:label_sensei_qdrant_collection) %></label>
+          <%= text_field_tag 'settings[qdrant_collection]', settings['qdrant_collection'], :size => 30 %>
+        </p>
+        <p>
+          <label for="settings_qdrant_api_key"><%= l(:label_sensei_qdrant_api_key) %></label>
+          <%= password_field_tag 'settings[qdrant_api_key]', RedmineSensei.decrypt_api_key(settings['qdrant_api_key'].to_s), :size => 50 %>
+        </p>
+      </fieldset>
+    </div>
+  </div>
 
-  <p>
-    <label for="settings_daily_call_limit"><%= l(:label_sensei_daily_call_limit) %></label>
-    <%= text_field_tag 'settings[daily_call_limit]', settings['daily_call_limit'], :size => 6 %>
-    <em class="info"><%= l(:label_sensei_budget_info) %></em>
-  </p>
+  <div id="tab-content-mcp" class="tab-content"<%= raw(selected == 'mcp' ? '' : ' style="display: none;"') %>>
+    <div class="box tabular">
+      <p>
+        <label for="settings_mcp_enabled"><%= l(:label_sensei_mcp_enabled) %></label>
+        <%= check_box_tag 'settings[mcp_enabled]', '1', settings['mcp_enabled'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_daily_token_limit"><%= l(:label_sensei_daily_token_limit) %></label>
-    <%= text_field_tag 'settings[daily_token_limit]', settings['daily_token_limit'], :size => 10 %>
-    <em class="info"><%= l(:label_sensei_budget_token_info) %></em>
-  </p>
+      <%# Client side: Sensei consuming another MCP server's tools. Its own switch,
+          because exposing an endpoint and calling someone else's are separate
+          decisions. %>
+      <fieldset class="box">
+        <legend><%= l(:label_sensei_mcp_client_legend) %></legend>
+        <p>
+          <label for="settings_mcp_client_enabled"><%= l(:label_sensei_mcp_client_enabled) %></label>
+          <%= check_box_tag 'settings[mcp_client_enabled]', '1', settings['mcp_client_enabled'].to_s == '1' %>
+          <em class="info"><%= l(:label_sensei_mcp_client_enabled_info) %></em>
+        </p>
+        <p>
+          <label for="settings_mcp_client_url"><%= l(:label_sensei_mcp_client_url) %></label>
+          <%= text_field_tag 'settings[mcp_client_url]', settings['mcp_client_url'], :size => 60 %>
+          <em class="info"><%= l(:label_sensei_mcp_client_url_info) %></em>
+        </p>
+        <p>
+          <label for="settings_mcp_client_token"><%= l(:label_sensei_mcp_client_token) %></label>
+          <%= password_field_tag 'settings[mcp_client_token]', RedmineSensei.decrypt_api_key(settings['mcp_client_token'].to_s), :size => 50 %>
+        </p>
+        <p>
+          <label for="settings_mcp_client_timeout"><%= l(:label_sensei_mcp_client_timeout) %></label>
+          <%= text_field_tag 'settings[mcp_client_timeout]', settings['mcp_client_timeout'], :size => 6 %>
+          <em class="info"><%= l(:label_sensei_mcp_client_timeout_info) %></em>
+        </p>
+        <p>
+          <label for="settings_mcp_client_prefix"><%= l(:label_sensei_mcp_client_prefix) %></label>
+          <%= text_field_tag 'settings[mcp_client_prefix]', settings['mcp_client_prefix'], :size => 20 %>
+          <em class="info"><%= l(:label_sensei_mcp_client_prefix_info) %></em>
+        </p>
+        <p>
+          <label for="settings_mcp_client_cache_minutes"><%= l(:label_sensei_mcp_client_cache_minutes) %></label>
+          <%= text_field_tag 'settings[mcp_client_cache_minutes]', settings['mcp_client_cache_minutes'], :size => 6 %>
+          <em class="info"><%= l(:label_sensei_mcp_client_cache_minutes_info) %></em>
+        </p>
+        <p>
+          <label for="settings_mcp_client_read_only"><%= l(:label_sensei_mcp_client_read_only) %></label>
+          <%= check_box_tag 'settings[mcp_client_read_only]', '1', settings['mcp_client_read_only'].to_s != '0' %>
+          <em class="info"><%= l(:label_sensei_mcp_client_read_only_info) %></em>
+        </p>
+      </fieldset>
+    </div>
+  </div>
 
-  <hr>
+  <div id="tab-content-budget" class="tab-content"<%= raw(selected == 'budget' ? '' : ' style="display: none;"') %>>
+    <div class="box tabular">
+      <p>
+        <label for="settings_daily_call_limit"><%= l(:label_sensei_daily_call_limit) %></label>
+        <%= text_field_tag 'settings[daily_call_limit]', settings['daily_call_limit'], :size => 6 %>
+        <em class="info"><%= l(:label_sensei_budget_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_user_daily_call_limit"><%= l(:label_sensei_user_daily_call_limit) %></label>
-    <%= text_field_tag 'settings[user_daily_call_limit]', settings['user_daily_call_limit'], :size => 6 %>
-    <em class="info"><%= l(:label_sensei_user_daily_call_limit_info) %></em>
-  </p>
+      <p>
+        <label for="settings_daily_token_limit"><%= l(:label_sensei_daily_token_limit) %></label>
+        <%= text_field_tag 'settings[daily_token_limit]', settings['daily_token_limit'], :size => 10 %>
+        <em class="info"><%= l(:label_sensei_budget_token_info) %></em>
+      </p>
 
-  <p>
-    <label for="settings_mcp_enabled"><%= l(:label_sensei_mcp_enabled) %></label>
-    <%= check_box_tag 'settings[mcp_enabled]', '1', settings['mcp_enabled'].to_s == '1' %>
-    <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
-  </p>
+      <p>
+        <label for="settings_user_daily_call_limit"><%= l(:label_sensei_user_daily_call_limit) %></label>
+        <%= text_field_tag 'settings[user_daily_call_limit]', settings['user_daily_call_limit'], :size => 6 %>
+        <em class="info"><%= l(:label_sensei_user_daily_call_limit_info) %></em>
+      </p>
 
-  <%# Client side: Sensei consuming another MCP server's tools. Its own switch,
-      because exposing an endpoint and calling someone else's are separate
-      decisions. %>
-  <p>
-    <label for="settings_multi_agent"><%= l(:label_sensei_multi_agent) %></label>
-    <%= check_box_tag 'settings[multi_agent]', '1', settings['multi_agent'].to_s == '1' %>
-    <em class="info"><%= l(:label_sensei_multi_agent_info) %></em>
-  </p>
+      <p>
+        <label for="settings_retention_days"><%= l(:label_sensei_retention_days) %></label>
+        <%= text_field_tag 'settings[retention_days]', settings['retention_days'], :size => 5 %>
+        <em class="info"><%= l(:label_sensei_retention_days_info) %></em>
+      </p>
 
-  <fieldset class="box">
-    <legend><%= l(:label_sensei_vector_store_legend) %></legend>
-    <p>
-      <label for="settings_vector_store"><%= l(:label_sensei_vector_store) %></label>
-      <%= select_tag 'settings[vector_store]',
-                     options_for_select([[l('sensei.vector_store.internal'), 'internal'],
-                                         [l('sensei.vector_store.qdrant'), 'qdrant']],
-                                        settings['vector_store'].presence || 'internal') %>
-      <em class="info"><%= l(:label_sensei_vector_store_info) %></em>
-    </p>
-    <p>
-      <label for="settings_qdrant_url"><%= l(:label_sensei_qdrant_url) %></label>
-      <%= text_field_tag 'settings[qdrant_url]', settings['qdrant_url'], :size => 50 %>
-      <em class="info"><%= l(:label_sensei_qdrant_url_info) %></em>
-    </p>
-    <p>
-      <label for="settings_qdrant_collection"><%= l(:label_sensei_qdrant_collection) %></label>
-      <%= text_field_tag 'settings[qdrant_collection]', settings['qdrant_collection'], :size => 30 %>
-    </p>
-    <p>
-      <label for="settings_qdrant_api_key"><%= l(:label_sensei_qdrant_api_key) %></label>
-      <%= password_field_tag 'settings[qdrant_api_key]', RedmineSensei.decrypt_api_key(settings['qdrant_api_key'].to_s), :size => 50 %>
-    </p>
-  </fieldset>
-
-  <p>
-    <label for="settings_bedrock_envelope_tools"><%= l(:label_sensei_bedrock_envelope_tools) %></label>
-    <%= check_box_tag 'settings[bedrock_envelope_tools]', '1', settings['bedrock_envelope_tools'].to_s != '0' %>
-    <em class="info"><%= l(:label_sensei_bedrock_envelope_tools_info) %></em>
-  </p>
-
-  <fieldset class="box">
-    <legend><%= l(:label_sensei_mcp_client_legend) %></legend>
-    <p>
-      <label for="settings_mcp_client_enabled"><%= l(:label_sensei_mcp_client_enabled) %></label>
-      <%= check_box_tag 'settings[mcp_client_enabled]', '1', settings['mcp_client_enabled'].to_s == '1' %>
-      <em class="info"><%= l(:label_sensei_mcp_client_enabled_info) %></em>
-    </p>
-    <p>
-      <label for="settings_mcp_client_url"><%= l(:label_sensei_mcp_client_url) %></label>
-      <%= text_field_tag 'settings[mcp_client_url]', settings['mcp_client_url'], :size => 60 %>
-      <em class="info"><%= l(:label_sensei_mcp_client_url_info) %></em>
-    </p>
-    <p>
-      <label for="settings_mcp_client_token"><%= l(:label_sensei_mcp_client_token) %></label>
-      <%= password_field_tag 'settings[mcp_client_token]', RedmineSensei.decrypt_api_key(settings['mcp_client_token'].to_s), :size => 50 %>
-    </p>
-    <p>
-      <label for="settings_mcp_client_timeout"><%= l(:label_sensei_mcp_client_timeout) %></label>
-      <%= text_field_tag 'settings[mcp_client_timeout]', settings['mcp_client_timeout'], :size => 6 %>
-      <em class="info"><%= l(:label_sensei_mcp_client_timeout_info) %></em>
-    </p>
-    <p>
-      <label for="settings_mcp_client_prefix"><%= l(:label_sensei_mcp_client_prefix) %></label>
-      <%= text_field_tag 'settings[mcp_client_prefix]', settings['mcp_client_prefix'], :size => 20 %>
-      <em class="info"><%= l(:label_sensei_mcp_client_prefix_info) %></em>
-    </p>
-    <p>
-      <label for="settings_mcp_client_cache_minutes"><%= l(:label_sensei_mcp_client_cache_minutes) %></label>
-      <%= text_field_tag 'settings[mcp_client_cache_minutes]', settings['mcp_client_cache_minutes'], :size => 6 %>
-      <em class="info"><%= l(:label_sensei_mcp_client_cache_minutes_info) %></em>
-    </p>
-    <p>
-      <label for="settings_mcp_client_read_only"><%= l(:label_sensei_mcp_client_read_only) %></label>
-      <%= check_box_tag 'settings[mcp_client_read_only]', '1', settings['mcp_client_read_only'].to_s != '0' %>
-      <em class="info"><%= l(:label_sensei_mcp_client_read_only_info) %></em>
-    </p>
-  </fieldset>
-  </p>
-
-  <hr>
-
-  <p>
-    <label for="settings_retention_days"><%= l(:label_sensei_retention_days) %></label>
-    <%= text_field_tag 'settings[retention_days]', settings['retention_days'], :size => 5 %>
-    <em class="info"><%= l(:label_sensei_retention_days_info) %></em>
-  </p>
-
-  <p>
-    <label><%= l(:label_sensei_last_pruned) %></label>
-    <% if (pruned_at = RedmineSensei.last_pruned_at(settings)) %>
-      <span class="sensei-last-pruned"><%= format_time(pruned_at) %></span>
-    <% else %>
-      <span class="sensei-last-pruned"><%= l(:label_sensei_never_pruned) %></span>
-    <% end %>
-    <%# A link, not button_to: this partial renders inside Redmine's settings
-        form, and button_to would nest a form inside it. Browsers drop the inner
-        form and submit the settings form instead, so the prune never ran. %>
-    <%= link_to l(:button_sensei_prune), sensei_prune_path,
-                :method => :post,
-                :data => { :confirm => l(:confirm_sensei_prune) },
-                :class => 'icon icon-del' %>
-    <%# Carried through the settings form so saving the page does not erase it. %>
-    <%= hidden_field_tag 'settings[last_pruned_at]', settings['last_pruned_at'] %>
-    <em class="info"><%= l(:label_sensei_prune_info) %></em>
-  </p>
+      <p>
+        <label><%= l(:label_sensei_last_pruned) %></label>
+        <% if (pruned_at = RedmineSensei.last_pruned_at(settings)) %>
+          <span class="sensei-last-pruned"><%= format_time(pruned_at) %></span>
+        <% else %>
+          <span class="sensei-last-pruned"><%= l(:label_sensei_never_pruned) %></span>
+        <% end %>
+        <%# A link, not button_to: this partial renders inside Redmine's settings
+            form, and button_to would nest a form inside it. Browsers drop the inner
+            form and submit the settings form instead, so the prune never ran. %>
+        <%= link_to l(:button_sensei_prune), sensei_prune_path,
+                    :method => :post,
+                    :data => { :confirm => l(:confirm_sensei_prune) },
+                    :class => 'icon icon-del' %>
+        <%# Carried through the settings form so saving the page does not erase it. %>
+        <%= hidden_field_tag 'settings[last_pruned_at]', settings['last_pruned_at'] %>
+        <em class="info"><%= l(:label_sensei_prune_info) %></em>
+      </p>
+    </div>
+  </div>
 </div>
