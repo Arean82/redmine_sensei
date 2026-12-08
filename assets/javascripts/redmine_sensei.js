@@ -95,6 +95,22 @@
     refresh();
   }
 
+  // AWS credentials belong to Bedrock only, so the block follows the protocol
+  // select instead of sitting on the page for every provider.
+  function initProtocolFields() {
+    var select = document.querySelector('[name="settings[protocol]"]');
+    var box = document.querySelector('[data-sensei-aws-fields]');
+    if (!select || !box) { return; }
+
+    function refresh() {
+      var value = select.value;
+      box.style.display = (value === 'bedrock' || value === 'auto') ? '' : 'none';
+    }
+
+    select.addEventListener('change', refresh);
+    refresh();
+  }
+
   // ---- Ask panel streaming -------------------------------------------------
   //
   // Server-sent events over fetch, so the answer appears while the provider is
@@ -222,6 +238,7 @@
     initAutoSubmit();
     initLongText();
     initModeRow();
+    initProtocolFields();
     initChatStream();
   });
 })();

@@ -50,7 +50,11 @@
     <em class="info"><%= l(:label_sensei_api_key_info) %></em>
   </p>
 
-  <fieldset class="box">
+  <%# Hidden until Bedrock is chosen: five AWS fields clutter the page for every
+      other provider. Auto keeps them visible because it may resolve to Bedrock
+      from the endpoint host. %>
+  <fieldset class="box" data-sensei-aws-fields
+            style="<%= 'display: none;' unless %w[bedrock auto].include?(settings['protocol'].to_s) %>">
     <legend><%= l(:label_sensei_aws_legend) %></legend>
     <p>
       <label for="settings_aws_region"><%= l(:label_sensei_aws_region) %></label>

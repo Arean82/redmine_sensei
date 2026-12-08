@@ -37,9 +37,16 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   environment variables take precedence.
 - `docs/PROTOCOLS.md` documents the adapter contract and all six built-ins.
 
+### Fixed
+- The AWS credentials block in the settings page is hidden unless the protocol is
+  Bedrock or auto, instead of being shown for every provider.
+- Nine tests in `test/functional/sensei_admin_test.rb` had been sitting outside
+  their class and never ran; the class is closed at the right place again, so
+  they execute (541 runs, up from 532).
+
 ### Verified
 - Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
-  532 runs, 1403 assertions, 0 failures, 0 errors, 0 skips.
+  541 runs, 1428 assertions, 0 failures, 0 errors, 0 skips.
 
 ### Added
 

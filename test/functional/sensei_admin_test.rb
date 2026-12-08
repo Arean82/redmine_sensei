@@ -96,7 +96,6 @@ class SenseiAdminTest < ActionController::TestCase
     assert_includes @response.body, 'model-b'
     assert_includes @response.body, I18n.t(:button_sensei_detect_models)
   end
-end
 
   def test_settings_page_offers_the_two_modes
     get :plugin, :params => { :id => 'redmine_sensei' }
@@ -105,6 +104,31 @@ end
     assert_select 'select[name="settings[mode]"]'
     assert_includes @response.body, I18n.t('sensei.mode.default')
     assert_includes @response.body, I18n.t('sensei.mode.ai_first')
+  end
+
+  def test_aws_fields_are_hidden_unless_bedrock_is_selected
+    Setting['plugin_redmine_sensei'] = { 'protocol' => 'openai' }
+    Setting.clear_cache
+    get :plugin, :params => { :id => 'redmine_sensei' }
+    assert_response :success
+    assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 1
+  end
+
+  def test_aws_fields_are_visible_for_bedrock
+    Setting['plugin_redmine_sensei'] = { 'protocol' => 'bedrock' }
+    Setting.clear_cache
+    get :plugin, :params => { :id => 'redmine_sensei' }
+    assert_response :success
+    assert_select 'fieldset[data-sensei-aws-fields]', 1
+    assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 0
+  end
+
+  def test_aws_fields_are_visible_for_auto
+    Setting['plugin_redmine_sensei'] = { 'protocol' => 'auto' }
+    Setting.clear_cache
+    get :plugin, :params => { :id => 'redmine_sensei' }
+    assert_response :success
+    assert_select 'fieldset[data-sensei-aws-fields][style*="display: none"]', 0
   end
 
   def test_saving_a_mode_change_records_an_audit_entry
@@ -168,6 +192,7 @@ end
     assert_equal before, SenseiAuditEntry.where(:action => 'mode_changed').count
   end
 
+end
 
 class SenseiRulesControllerTest < ActionController::TestCase
   def setup

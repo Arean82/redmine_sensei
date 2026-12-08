@@ -34,7 +34,7 @@ Replaced with `assert_select`, and no `assigns` or `assert_template` remains. Ru
 assertions, 0 failures, 0 errors, 0 skips on Ruby 3.3.8 (seeds 38274 and 777
 included). Those numbers were first measured on commit `8d6b442`; they have since
 been re-measured on the current working tree on three interpreters against
-Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 532 runs, 1403 assertions,
+Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 541 runs, 1428 assertions,
 0 failures, 0 errors, 0 skips. The Redmine 6.1 legs still have no local
 interpreter-independent run, so only the 7.0 side is locally proven.
 
