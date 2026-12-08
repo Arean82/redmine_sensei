@@ -1,6 +1,6 @@
 # Pending work
 
-State of 1.6.0 on 2026-12-07. Every line was verified against the code, the CI
+State of 1.6.0 on 2026-12-08. Every line was verified against the code, the CI
 runs or the database, not carried over from memory.
 
 `README.md` describes what works, `CHANGELOG.md` describes what changed, this file
@@ -30,8 +30,13 @@ The failure was `assigns`, which `rails-controller-testing` provides and Redmine
 does not bundle; the test passed only on a machine that happened to have the gem.
 Replaced with `assert_select`, and no `assigns` or `assert_template` remains. Run
 4 on `8d6b442` reported all five jobs green (6.1 × 3.3 and 3.4; 7.0 × 3.3, 3.4 and
-4.0). The current suite is 392 runs, 969 assertions, 0 failures, 0 errors,
-0 skips.
+4.0). The suite has since grown; the current count is 526 runs, 1389
+assertions, 0 failures, 0 errors, 0 skips on Ruby 3.3.8 (seeds 38274 and 777
+included). Those numbers were first measured on commit `8d6b442`; they have since
+been re-measured on the current working tree on three interpreters against
+Redmine 7.0: Ruby 3.3.8, 3.4.8 and 4.0.1 each report 532 runs, 1403 assertions,
+0 failures, 0 errors, 0 skips. The Redmine 6.1 legs still have no local
+interpreter-independent run, so only the 7.0 side is locally proven.
 
 ### 6. REST API did not return `rejection_reason` — fixed
 
@@ -73,8 +78,8 @@ picks up. Its query root is static — `currentUser`, `projects`, `issues` — s
 Sensei's proposals, runs, rules and audit entries are not reachable through
 GraphQL. Exposing them would mean adding types to `redmine_openapi`.
 
-Coexistence is verified: with both plugins loaded the suite is green (392 runs,
-969 assertions), 21 Sensei routes, 4 OpenAPI routes and 2 GraphQL routes register
+Coexistence is verified: with both plugins loaded the suite was green (392 runs,
+969 assertions at the time of that run), 21 Sensei routes, 4 OpenAPI routes and 2 GraphQL routes register
 with no cross-plugin path collision, the locale files share no keys, the
 permissions are distinct, and the OpenAPI document lists Sensei's routes as
 API-capable because the controllers declare `accept_api_auth`.

@@ -21,7 +21,10 @@ module RedmineSensei
     end
 
     def available?
-      model.present? && @settings['endpoint'].to_s.strip.length.positive?
+      return false if model.empty?
+      return false if @settings['endpoint'].to_s.strip.empty?
+
+      RedmineSensei.protocol(@settings).supports_embeddings?
     end
 
     # Indexes everything in one project the given user may read. Returns counts.

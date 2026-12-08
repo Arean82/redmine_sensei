@@ -80,7 +80,7 @@ module RedmineSensei
     def fetch
       raise ConfigurationError, 'Sensei has no endpoint configured' if endpoint.blank?
 
-      uri = URI.parse(self.class.models_url(endpoint))
+      uri = URI.parse(protocol.models_url(endpoint))
       unless %w[http https].include?(uri.scheme) && uri.host.present?
         raise ConfigurationError, 'Sensei endpoint must be an absolute http or https URL'
       end
@@ -99,7 +99,7 @@ module RedmineSensei
     def build_request(uri)
       request = Net::HTTP::Get.new(uri.request_uri)
       request['Accept'] = 'application/json'
-      request['Authorization'] = "Bearer #{api_key}" if api_key.present?
+      protocol.headers(api_key, endpoint).each { |key, value| request[key] = value } if api_key.present?
       request
     end
 
@@ -118,7 +118,7 @@ module RedmineSensei
         return raise ResponseError, "provider returned HTTP #{response.code}: #{preview(response.body)}"
       end
 
-      models = extract_models(JSON.parse(response.body.to_s))
+      models = normalise(protocol.parse_models(JSON.parse(response.body.to_s)))
       return raise ResponseError, 'the provider returned an empty model list' if models.empty?
 
       models.first(MAX_MODELS)
@@ -128,6 +128,12 @@ module RedmineSensei
 
     # OpenAI shape: {"data": [{"id": "..."}]}. Also tolerates a list of strings
     # and objects that use "name", which some compatible servers do.
+    # Adapters return the ids they found; sorting and de-duplication stay here so
+    # the settings list cannot differ by provider.
+    def normalise(models)
+      Array(models).map(&:to_s).map(&:strip).reject(&:empty?).uniq.sort
+    end
+
     def extract_models(body)
       list =
         if body.is_a?(Hash) && body['data'].is_a?(Array)
@@ -151,6 +157,10 @@ module RedmineSensei
     def preview(body)
       text = body.to_s.strip
       text.length > ERROR_BODY_PREVIEW ? "#{text[0, ERROR_BODY_PREVIEW]}…" : text
+    end
+
+    def protocol
+      @protocol ||= RedmineSensei::Protocols.for(@settings)
     end
 
     def endpoint

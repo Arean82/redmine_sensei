@@ -20,7 +20,7 @@ module RedmineSensei
     end
 
     def available?
-      model.present? && endpoint_present? && api_key_present?
+      model.present? && endpoint_present? && api_key_present? && protocol_supports_embeddings?
     end
 
     # Issues closest to `issue` inside one project, best first. Closed issues
@@ -120,6 +120,13 @@ module RedmineSensei
 
     def endpoint_present?
       @settings['endpoint'].to_s.strip.length.positive?
+    end
+
+    # A protocol without an embeddings API (native Claude) makes retrieval and
+    # semantic context unavailable, rather than sending a request that cannot
+    # succeed.
+    def protocol_supports_embeddings?
+      RedmineSensei.protocol(@settings).supports_embeddings?
     end
 
     def api_key_present?

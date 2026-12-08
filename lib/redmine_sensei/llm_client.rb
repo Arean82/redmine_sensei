@@ -5,8 +5,10 @@ require 'uri'
 require 'json'
 
 module RedmineSensei
-  # Minimal OpenAI-compatible chat client. Deliberately dependency-free: the
-  # plugin does not force a gem on installations that already run a provider.
+  # Dependency-free chat client. It owns transport, retries, timeouts and error
+  # mapping; the wire format comes from Protocols, so native Claude and Gemini
+  # work as well as any OpenAI-compatible endpoint. The plugin does not force a
+  # gem on installations that already run a provider.
   #
   # Retries once on 429/5xx. That is the whole resilience story: a timeout or a
   # bad answer fails the run and is visible in the runs list, rather than being
@@ -52,6 +54,16 @@ module RedmineSensei
       endpoint.present? && api_key.present? && model.present?
     end
 
+    # The wire format for this installation: from the protocol setting, or
+    # detected from the endpoint host when that setting is auto.
+    def protocol
+      @protocol ||= Protocols.for(@settings)
+    end
+
+    def protocol_name
+      protocol.name
+    end
+
     # model:          overrides the configured model for this call (routing).
     # fallback_model: tried once when the first model refuses, throttles or the
     #                 transport fails. A configuration error is never retried:
@@ -80,15 +92,16 @@ module RedmineSensei
     # provider still produces an answer instead of an empty one.
     def chat_stream(messages, model: nil, tools: nil, &block)
       ensure_configured!
-      uri = URI.parse(endpoint)
+      chosen = model.presence || self.model
+      stream_target = protocol.respond_to?(:stream_url) ? protocol.stream_url(endpoint, chosen) : protocol.url(endpoint, chosen)
+      uri = URI.parse(stream_target)
       ensure_supported_scheme!(uri)
 
       request = Net::HTTP::Post.new(uri.request_uri)
-      request['Content-Type'] = 'application/json'
+      protocol.headers(api_key, endpoint).each { |key, value| request[key] = value }
       request['Accept'] = 'text/event-stream'
-      request['Authorization'] = "Bearer #{api_key}"
-      request.body = { :model => model.presence || self.model, :messages => messages,
-                       :temperature => temperature, :stream => true }.to_json
+      request.body = protocol.body(messages, :model => chosen, :temperature => temperature,
+                                             :stream => true, :max_tokens => max_output_tokens)
 
       collected = +''
       http_for(uri).request(request) do |response|
@@ -97,7 +110,7 @@ module RedmineSensei
         end
 
         response.read_body do |chunk|
-          self.class.stream_deltas(chunk).each do |delta|
+          protocol.deltas(chunk).each do |delta|
             collected << delta
             block.call(delta) if block
           end
@@ -108,8 +121,9 @@ module RedmineSensei
                    :prompt_tokens => nil, :completion_tokens => nil, :latency_ms => nil)
     end
 
-    # Pulls the content deltas out of an SSE chunk. A class method so the parsing
-    # can be tested without a socket.
+    # Pulls the content deltas out of an OpenAI SSE chunk. Kept as a class method
+    # for callers and tests that predate Protocols; the client itself asks the
+    # adapter.
     def self.stream_deltas(chunk)
       deltas = []
       chunk.to_s.split("\n").each do |line|
@@ -136,20 +150,21 @@ module RedmineSensei
     # is an optional enhancement, not a requirement.
     def embed(text, model:)
       return nil if text.to_s.strip.length < 3
+      return nil unless protocol.supports_embeddings?
 
-      uri = URI.parse(embedding_url)
+      target = protocol.embeddings_url(endpoint, model)
+      return nil if target.nil?
+
+      uri = URI.parse(target)
       ensure_supported_scheme!(uri)
       request = Net::HTTP::Post.new(uri.request_uri)
-      request['Content-Type'] = 'application/json'
-      request['Authorization'] = "Bearer #{api_key}"
-      request.body = { :model => model, :input => text }.to_json
+      protocol.headers(api_key, endpoint).each { |key, value| request[key] = value }
+      request.body = protocol.embeddings_body(text, model)
 
       response = http_for(uri).request(request)
       return nil unless response.is_a?(Net::HTTPSuccess)
 
-      parsed = JSON.parse(response.body.to_s)
-      values = parsed.dig('data', 0, 'embedding')
-      values.is_a?(Array) ? values.map(&:to_f) : nil
+      protocol.parse_embeddings(JSON.parse(response.body.to_s))
     rescue StandardError => e
       Rails.logger.warn("redmine_sensei: embeddings unavailable: #{e.class}: #{e.message}")
       nil
@@ -172,7 +187,9 @@ module RedmineSensei
     private
 
     def perform(messages, model_name, schema, tools = nil)
-      uri = URI.parse(endpoint)
+      # The adapter owns the path, and Gemini puts the model in it, so the target
+      # URL cannot be built from the stored endpoint alone.
+      uri = URI.parse(protocol.url(endpoint, model_name))
       ensure_supported_scheme!(uri)
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -208,8 +225,13 @@ module RedmineSensei
       raise ConfigurationError, 'Sensei endpoint must be an absolute http or https URL'
     end
 
+    # A protocol that cannot express a structured request is asked for plain text
+    # and the prompt carries the JSON instruction, which every provider honours.
     def modes(schema)
-      schema ? [:json_schema, :json_object, :none] : [:json_object, :none]
+      return protocol.modes(schema) if protocol.respond_to?(:modes)
+      return %i[none] unless protocol.supports_schema?
+
+      schema ? %i[json_schema json_object none] : %i[json_object none]
     end
 
     def send_with_retries(uri, messages, model_name, mode, schema, tools = nil)
@@ -225,10 +247,12 @@ module RedmineSensei
     end
 
     def request_once(uri, messages, model_name, mode, schema, tools = nil)
-      request = Net::HTTP::Post.new(URI.parse(completions_url).request_uri)
-      request['Content-Type'] = 'application/json'
-      request['Authorization'] = "Bearer #{api_key}"
+      request = Net::HTTP::Post.new(uri.request_uri)
+      protocol.headers(api_key, endpoint).each { |key, value| request[key] = value }
       request.body = body(messages, mode, model_name, schema, tools)
+      # SigV4 covers the payload, so a protocol that signs cannot do it in
+      # headers: it gets the request after the body is set.
+      protocol.sign(request, uri) if protocol.respond_to?(:sign)
       http_for(uri).request(request)
     end
 
@@ -243,15 +267,9 @@ module RedmineSensei
     end
 
     def body(messages, mode, model_name, schema, tools = nil)
-      payload = {
-        :model => model_name,
-        :messages => messages,
-        :temperature => temperature
-      }
-      response_format = format_for(mode, schema)
-      payload[:response_format] = response_format if response_format
-      payload[:tools] = tools if tools.present?
-      payload.to_json
+      protocol.body(messages, :model => model_name, :temperature => temperature,
+                              :mode => mode, :schema => schema, :tools => tools,
+                              :max_tokens => max_output_tokens)
     end
 
     def format_for(mode, schema)
@@ -269,24 +287,14 @@ module RedmineSensei
         return raise ResponseError, "provider returned HTTP #{response.code}: #{preview(response.body)}"
       end
 
-      body = JSON.parse(response.body.to_s)
-      message = body.dig('choices', 0, 'message') || {}
-      content = message['content']
-      tool_calls = message['tool_calls']
+      parsed = JSON.parse(response.body.to_s)
+      result = protocol.parse(parsed, :model => model_name, :latency => latency)
       # A message that asks for a tool has no content yet; that is not an error.
-      if content.nil? && Array(tool_calls).empty?
+      if protocol.no_content?(result)
         raise ResponseError, 'provider returned no message content'
       end
 
-      usage = body['usage'] || {}
-      Response.new(
-        :content => content,
-        :model => body['model'] || model_name,
-        :prompt_tokens => usage['prompt_tokens'],
-        :completion_tokens => usage['completion_tokens'],
-        :latency_ms => latency,
-        :tool_calls => tool_calls
-      )
+      result
     rescue JSON::ParserError
       raise ResponseError, 'provider returned a response that is not JSON'
     end
@@ -323,6 +331,10 @@ module RedmineSensei
       # The stored value may be ciphertext; decrypting here is what keeps the
       # Authorization header a real key instead of an "enc:..." blob.
       RedmineSensei.decrypt_api_key(@settings['api_key'].to_s.strip)
+    end
+
+    def max_output_tokens
+      RedmineSensei.max_output_tokens(@settings)
     end
 
     def model

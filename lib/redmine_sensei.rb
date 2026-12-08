@@ -44,6 +44,8 @@ module RedmineSensei
     'endpoint' => '',
     'api_key' => '',
     'model' => '',
+    'protocol' => 'auto',
+    'max_output_tokens' => '1024',
     'temperature' => '0.2',
     'request_timeout' => '60',
     'max_pending_proposals' => '3',
@@ -408,6 +410,26 @@ module RedmineSensei
       SkillRegistry.reset!
     end
 
+    # A wire format contributed by another plugin. The adapter is a module or
+    # object answering url, headers, body, parse, no_content?, deltas, models_url,
+    # parse_models and the supports_* predicates; see docs/PROTOCOLS.md.
+    def register_protocol(name, adapter)
+      Protocols.register(name, adapter)
+    end
+
+    # Tells auto-detection which endpoint host belongs to a contributed protocol.
+    def register_protocol_host(host, name)
+      Protocols.register_host(host, name)
+    end
+
+    def protocol_names
+      Protocols.names
+    end
+
+    def reset_protocols!
+      Protocols.reset_custom!
+    end
+
     # Called by Redmine's to_prepare block on every reload in development: a
     # block captured before the reload may refer to constants that were replaced,
     # so the registry is rebuilt from scratch by the plugins that re-register.
@@ -415,8 +437,55 @@ module RedmineSensei
       @context_providers = {}
     end
 
+    # Wire format: auto detects from the endpoint host, or an operator pins it.
+    def protocol_name(source = settings)
+      value = source['protocol'].to_s.strip
+      return value if Protocols.known?(value)
+
+      Protocols.detect(source['endpoint'].to_s)
+    end
+
+    def protocol(source = settings)
+      Protocols.adapter(protocol_name(source))
+    end
+
+    def max_output_tokens(source = settings)
+      positive_integer(source['max_output_tokens'], 1024)
+    end
+
     # The environment wins over the stored value, so a deployment can inject the
     # key without writing it to the settings table.
+    # AWS Bedrock credentials. The environment wins, so a deployment can inject
+    # them without writing them to the settings table; the stored values are
+    # encrypted exactly like the provider key.
+    def aws_access_key
+      from_env = ENV['REDMINE_SENSEI_AWS_ACCESS_KEY'].to_s.strip
+      return from_env if from_env.present?
+
+      decrypt_api_key(settings['aws_access_key'].to_s.strip)
+    end
+
+    def aws_secret_key
+      from_env = ENV['REDMINE_SENSEI_AWS_SECRET_KEY'].to_s.strip
+      return from_env if from_env.present?
+
+      decrypt_api_key(settings['aws_secret_key'].to_s.strip)
+    end
+
+    def aws_session_token
+      from_env = ENV['REDMINE_SENSEI_AWS_SESSION_TOKEN'].to_s.strip
+      return from_env if from_env.present?
+
+      settings['aws_session_token'].to_s.strip
+    end
+
+    def aws_region
+      from_env = ENV['REDMINE_SENSEI_AWS_REGION'].to_s.strip
+      return from_env if from_env.present?
+
+      settings['aws_region'].to_s.strip
+    end
+
     def api_key
       from_env = ENV[API_KEY_ENV].to_s.strip
       return from_env if from_env.present?

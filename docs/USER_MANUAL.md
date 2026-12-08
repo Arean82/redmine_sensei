@@ -90,12 +90,14 @@ Every step lands in a table:
 | Mode | Default | `Default` = automation only; `AI-first` also opens the Ask panel and the retrieval search. See §4.2. |
 | Endpoint | empty | Base URL of an OpenAI-compatible API, for example `https://api.example.com/v1`. |
 | API key | empty | Sent as `Authorization: Bearer`. Leave empty to use the `REDMINE_SENSEI_API_KEY` environment variable instead, which keeps the key out of the database. |
+| Protocol | auto | Wire format. `auto` reads the endpoint host: `api.anthropic.com` → native Claude, `generativelanguage.googleapis.com` → native Gemini, anything else → OpenAI-compatible. Pin it if a gateway hides the host. |
 | Model | empty | Model name. Press **Detect models** to list what the provider reports. |
+| Max output tokens | 1024 | Native Claude requires this; the others treat it as optional. |
 | Fast model | empty | Optional. Used only for classification rules, where the answer is a tracker, category or priority id. Leave empty to use the main model everywhere. |
 | Fallback model | empty | Optional. Tried once when the main model is throttled, refuses, or the connection fails. The run records which model answered. |
 | Learn from past decisions | on | Put this rule's rejected and accepted proposals in the prompt, with the reason attached |
 | Semantic context | off | Embedding lookup for similar issues and possible duplicates |
-| Embedding model | empty | Required by semantic context, for example `text-embedding-3-small` |
+| Embedding model | empty | Required by semantic context, for example `text-embedding-3-small`. **Native Claude has no embeddings API**, so retrieval and semantic context are unavailable on that protocol. |
 | Similarity threshold | 0.80 | Cosine similarity below which a neighbour is ignored |
 | Similar issues shown | 5 | Neighbours pasted into the prompt and stored on the proposal |
 | Examples per kind | 5 | How many rejected and how many accepted proposals are pasted in |

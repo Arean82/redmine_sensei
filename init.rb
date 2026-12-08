@@ -6,6 +6,7 @@ require 'redmine'
 # initializers on every development reload, so the registry starts empty and is
 # rebuilt by whichever plugin registers again.
 RedmineSensei.reset_skills!
+RedmineSensei.reset_protocols!
 RedmineSensei::BuiltinTools.register_all!
 
 Redmine::Plugin.register :redmine_sensei do

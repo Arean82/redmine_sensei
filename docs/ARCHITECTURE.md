@@ -27,7 +27,8 @@ happens when a step fails.
 | `RedmineSensei::Hooks` | The layout head hook, which asks `global_surface?` before emitting an asset. |
 | `RedmineSensei::SettingsPatch` | Prepended to `SettingsController`; records a `mode_changed` audit entry. |
 | `RedmineSensei::Policy` | Deterministic filter between the model and the database. |
-| `RedmineSensei::LlmClient` | OpenAI-compatible HTTP client, retries, error mapping. |
+| `RedmineSensei::LlmClient` | HTTP transport, retries, error mapping. The wire format comes from `Protocols`, so native Claude and Gemini work as well as any OpenAI-compatible endpoint. |
+| `RedmineSensei::Protocols` | One adapter per wire format: URL, headers, request body, reply parsing, streaming deltas, model list, embeddings. |
 | `RedmineSensei::JsonReader` | Extracts the JSON object from a model reply. |
 | `RedmineSensei::Applier` | The only code that writes to an issue. |
 | `RedmineSensei::Pruner` | Deletes expired diagnostics. |

@@ -31,11 +31,16 @@ module RedmineSensei
       return unless request.post?
 
       stored = RedmineSensei.stored_settings
-      key = stored['api_key'].to_s
-      return if key.empty? || RedmineSensei.encrypted_api_key?(key)
+      updates = {}
+      %w[api_key aws_access_key aws_secret_key].each do |field|
+        value = stored[field].to_s
+        next if value.empty? || RedmineSensei.encrypted_api_key?(value)
 
-      Setting['plugin_redmine_sensei'] =
-        stored.merge('api_key' => RedmineSensei.encrypt_api_key(key))
+        updates[field] = RedmineSensei.encrypt_api_key(value)
+      end
+      return if updates.empty?
+
+      Setting['plugin_redmine_sensei'] = stored.merge(updates)
       Setting.clear_cache
     rescue StandardError => e
       # A failure here must never cost the administrator the save they made; the

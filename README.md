@@ -233,10 +233,10 @@ component, data-model and failure-mode reference:
 | --- | --- |
 | Redmine | 6.0 or later (declared). Verified on **7.0.3**; CI also targets **6.1-stable** |
 | Rails | As shipped with the Redmine release (verified on 8.1.4) |
-| Ruby | As required by your Redmine: 6.1 allows `< 3.5`, 7.0 allows `< 4.1`. Verified on **3.3.8**; CI: 3.3, 3.4, and 4.0 on 7.0 |
+| Ruby | As required by your Redmine: 6.1 allows `< 3.5`, 7.0 allows `< 4.1`. Verified locally on **3.3.8, 3.4.8 and 4.0.1** (Redmine 7.0); CI: 3.3, 3.4, 4.0 on 7.0, 3.3 and 3.4 on 6.1 |
 | Database | Any Redmine-supported database. Only ANSI SQL is used (`COALESCE`, bind parameters) |
 | Queue | ActiveJob with a running worker (Redmine's default production setup) |
-| Provider | Any OpenAI-compatible `/chat/completions` endpoint |
+| Provider | Six built-in wire formats — OpenAI-compatible, Anthropic, Gemini, Cohere, Vertex AI, Bedrock — plus any other through a registered protocol adapter ([docs/PROTOCOLS.md](docs/PROTOCOLS.md)) |
 | Gems | **None added** to the host bundle |
 
 Migrations are `ActiveRecord::Migration[6.1]` with `change`, so they roll back
@@ -310,8 +310,10 @@ Production is unaffected either way — it does not load `listen`.
 | Enable Sensei | off | Master switch; nothing is analysed while off |
 | Mode | default | `default` = automation only; `ai_first` also opens the Ask panel and the retrieval search |
 | API endpoint | — | Base URL (`https://api.example.com/v1`) or the full `/chat/completions` URL |
-| API key | — | Sent as `Authorization: Bearer …`; stored encrypted when saved here; `REDMINE_SENSEI_API_KEY` wins when set |
+| API key | — | Sent as `Authorization: Bearer`, `x-api-key` or `x-goog-api-key` depending on the protocol; stored encrypted when saved here; `REDMINE_SENSEI_API_KEY` wins when set |
+| Protocol | auto | Wire format: auto-detect from the endpoint, or pin `openai`, `anthropic` or `gemini` |
 | Model | — | Provider's model id. **Detect models** fills suggestions; typing always works |
+| Max output tokens | 1024 | Required by native Claude, optional elsewhere |
 | Temperature | 0.2 | Clamped to 0.0–2.0; invalid values fall back |
 | Request timeout | 60 s | Per provider call; invalid values fall back |
 | Max pending proposals per issue | 3 | Analysis is skipped above this per issue |
@@ -406,35 +408,71 @@ rewriting.
 
 ## Providers
 
-Sensei speaks one protocol: `POST {endpoint}/chat/completions` with
-`Authorization: Bearer`. The model name is never hardcoded, and the settings page
-can ask the provider which models it offers.
+Sensei speaks **six wire formats**, chosen by the **Protocol** setting:
 
-| Provider | Endpoint | Auth | Model list |
+| Protocol | What it speaks |
+| --- | --- |
+| `auto` (default) | Picks from the endpoint host; see below |
+| OpenAI-compatible | `POST {endpoint}/chat/completions`, `Authorization: Bearer` |
+| Anthropic (native) | `POST {endpoint}/messages`, `x-api-key` + `anthropic-version` |
+| Google Gemini (native) | `POST {endpoint}/models/{model}:generateContent`, `x-goog-api-key` |
+| Cohere (native) | `POST {endpoint}/v2/chat`, `Authorization: Bearer` |
+| Google Vertex AI | Gemini's body at `projects/…/publishers/google/models/{model}:generateContent`, OAuth bearer token |
+| AWS Bedrock | SigV4-signed `POST /model/{id}/invoke`; families: Claude, Titan, Llama, Mistral, Cohere (tool calling and streaming on Claude only) |
+
+A fourth wire format is a registration, not a core change: another plugin calls
+`RedmineSensei.register_protocol` and the name appears in the Protocol setting on
+its own. See [docs/PROTOCOLS.md](docs/PROTOCOLS.md).
+
+**Auto-detection** looks only at the endpoint host: `api.anthropic.com` means
+native Claude, `generativelanguage.googleapis.com` means native Gemini,
+`*-aiplatform.googleapis.com` means Vertex, `api.cohere.com` means Cohere,
+`bedrock-runtime.*.amazonaws.com` means Bedrock, anything else is treated as
+OpenAI-compatible. Pin the protocol when a proxy or gateway
+hides the host.
+
+| Provider | Endpoint | Protocol | Model list |
 | --- | --- | --- | --- |
-| OpenAI | `https://api.openai.com/v1` | Bearer | Yes |
-| OpenRouter | `https://openrouter.ai/api/v1` | Bearer | Yes |
-| Groq | `https://api.groq.com/openai/v1` | Bearer | Yes |
-| Together | `https://api.together.xyz/v1` | Bearer | Yes |
-| Fireworks | `https://api.fireworks.ai/inference/v1` | Bearer | Yes |
-| DeepSeek | `https://api.deepseek.com/v1` | Bearer | Yes |
-| Mistral | `https://api.mistral.ai/v1` | Bearer | Yes |
-| xAI (Grok) | `https://api.x.ai/v1` | Bearer | Yes |
-| Ollama | `http://localhost:11434/v1` | any non-empty string | Yes |
-| vLLM / LM Studio / llama.cpp | `http://host:8000/v1` | any non-empty string | Yes |
-| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | Bearer | Often; type the name if detection fails |
-| Claude | `https://api.anthropic.com/v1` | Bearer | Often; type the name if detection fails |
-| Azure OpenAI | `https://<res>.openai.azure.com/openai/deployments/<dep>?api-version=…` | Bearer (Entra token) | No — deployment names, type it |
-| AWS Bedrock | — | — | Not compatible; front it with LiteLLM |
+| OpenAI | `https://api.openai.com/v1` | OpenAI-compatible | Yes |
+| Anthropic (native) | `https://api.anthropic.com/v1` | Anthropic | Yes |
+| Google Gemini (native) | `https://generativelanguage.googleapis.com/v1beta` | Gemini | Yes |
+| OpenRouter | `https://openrouter.ai/api/v1` | OpenAI-compatible | Yes |
+| Groq | `https://api.groq.com/openai/v1` | OpenAI-compatible | Yes |
+| Together | `https://api.together.xyz/v1` | OpenAI-compatible | Yes |
+| Fireworks | `https://api.fireworks.ai/inference/v1` | OpenAI-compatible | Yes |
+| DeepSeek | `https://api.deepseek.com/v1` | OpenAI-compatible | Yes |
+| Mistral | `https://api.mistral.ai/v1` | OpenAI-compatible | Yes |
+| xAI (Grok) | `https://api.x.ai/v1` | OpenAI-compatible | Yes |
+| Ollama | `http://localhost:11434/v1` | OpenAI-compatible | Yes |
+| vLLM / LM Studio / llama.cpp | `http://host:8000/v1` | OpenAI-compatible | Yes |
+| Gemini via its OpenAI layer | `https://generativelanguage.googleapis.com/v1beta/openai` | OpenAI-compatible | Often |
+| Azure OpenAI | `https://<res>.openai.azure.com/openai/deployments/<dep>?api-version=…` | OpenAI-compatible | No — type the deployment |
+| AWS Bedrock | — | front it with LiteLLM | — |
 
-Two caveats worth knowing before choosing:
+### What differs per protocol
 
-- **Claude's compatibility layer is labelled by Anthropic as intended for testing
-  and comparison, not as a long-term production interface.** It works here; for
-  production Claude, put LiteLLM in front of the native API.
-- **Azure rejects the `api-key` header.** Sensei sends `Authorization: Bearer`, so
-  Azure needs an Entra ID token. The deployment URL shape is fine because the
-  query string (`api-version`) is preserved.
+Everything below is handled by the adapter, so a rule, a skill and a proposal
+behave the same whichever provider answers.
+
+| | OpenAI-compatible | Anthropic | Gemini |
+| --- | --- | --- | --- |
+| Auth header | `Authorization: Bearer` | `x-api-key` | `x-goog-api-key` |
+| System prompt | a `system` message | top-level `system` field | `systemInstruction` |
+| `max_tokens` | optional | **required** (defaults to 1024) | `maxOutputTokens` |
+| Tool calls | `tool_calls` on the message | `tool_use` blocks | `functionCall` parts |
+| Tool results | `role: tool` | `tool_result` block | `functionResponse` part |
+| Structured output | `response_format` (`json_schema` → `json_object` → none) | prompt-only, `JsonReader` extracts the JSON | `responseMimeType: application/json` |
+| Embeddings | `/embeddings` | **none — the API has no embeddings endpoint** | `:embedContent` |
+
+Two consequences worth knowing:
+
+- **Native Claude cannot embed.** Retrieval search and semantic context are
+  unavailable on that protocol rather than failing per request; the settings page
+  says so, and `Embedder#available?` returns false. Use Gemini, OpenAI or
+  `embedding_model` against a different provider if you need them alongside
+  Claude.
+- **Azure rejects the `api-key` header.** Keep it on the OpenAI-compatible
+  protocol with an Entra ID bearer token; the query string is preserved.
 
 ### Model detection
 
@@ -561,10 +599,11 @@ Proposal listing is paginated and the plugin adds only indexes it needs
 
 ## Testing
 
-41 test files, verified on Redmine 7.0.3 / Rails 8.1.4 / Ruby 3.3.8:
+48 test files, verified on Redmine 7.0.3 / Rails 8.1.4 on three
+interpreters — Ruby 3.3.8, 3.4.8 and 4.0.1:
 
 ```
-414 runs, 1027 assertions, 0 failures, 0 errors, 0 skips
+532 runs, 1403 assertions, 0 failures, 0 errors, 0 skips
 ```
 
 ```sh

@@ -29,10 +29,48 @@
   </p>
 
   <p>
+    <label for="settings_protocol"><%= l(:label_sensei_protocol) %></label>
+    <%= select_tag 'settings[protocol]',
+                   options_for_select([[l(:label_sensei_protocol_auto), 'auto']] +
+                                      RedmineSensei.protocol_names.map { |name| [l("sensei.protocol.#{name}", :default => name), name] },
+                                      settings['protocol'].presence || 'auto'),
+                   :id => 'settings_protocol' %>
+    <em class="info"><%= l(:label_sensei_protocol_info) %></em>
+  </p>
+
+  <p>
+    <label for="settings_max_output_tokens"><%= l(:label_sensei_max_output_tokens) %></label>
+    <%= text_field_tag 'settings[max_output_tokens]', settings['max_output_tokens'], :size => 6 %>
+    <em class="info"><%= l(:label_sensei_max_output_tokens_info) %></em>
+  </p>
+
+  <p>
     <label for="settings_api_key"><%= l(:label_sensei_api_key) %></label>
     <%= password_field_tag 'settings[api_key]', RedmineSensei.decrypt_api_key(settings['api_key'].to_s), :size => 50 %>
     <em class="info"><%= l(:label_sensei_api_key_info) %></em>
   </p>
+
+  <fieldset class="box">
+    <legend><%= l(:label_sensei_aws_legend) %></legend>
+    <p>
+      <label for="settings_aws_region"><%= l(:label_sensei_aws_region) %></label>
+      <%= text_field_tag 'settings[aws_region]', settings['aws_region'], :size => 20 %>
+      <em class="info"><%= l(:label_sensei_aws_region_info) %></em>
+    </p>
+    <p>
+      <label for="settings_aws_access_key"><%= l(:label_sensei_aws_access_key) %></label>
+      <%= text_field_tag 'settings[aws_access_key]', RedmineSensei.decrypt_api_key(settings['aws_access_key'].to_s), :size => 40 %>
+    </p>
+    <p>
+      <label for="settings_aws_secret_key"><%= l(:label_sensei_aws_secret_key) %></label>
+      <%= password_field_tag 'settings[aws_secret_key]', RedmineSensei.decrypt_api_key(settings['aws_secret_key'].to_s), :size => 50 %>
+    </p>
+    <p>
+      <label for="settings_aws_session_token"><%= l(:label_sensei_aws_session_token) %></label>
+      <%= password_field_tag 'settings[aws_session_token]', settings['aws_session_token'], :size => 50 %>
+      <em class="info"><%= l(:label_sensei_aws_session_token_info) %></em>
+    </p>
+  </fieldset>
 
   <% detected_models = RedmineSensei::ModelCatalog.cached(settings) %>
   <% detected_at = RedmineSensei::ModelCatalog.cached_at(settings) %>

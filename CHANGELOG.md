@@ -25,6 +25,23 @@ move — nothing in the new surfaces writes to an issue. Release notes:
 `docs/release-notes/1.6.0.md`.
 
 ### Added
+- **Protocol registry.** `RedmineSensei.register_protocol` /
+  `register_protocol_host` let another plugin add a wire format without forking
+  Sensei; contributed names appear in the Protocol setting. Adapters are
+  validated against `Protocols::REQUIRED_METHODS` at registration.
+- **Three more native protocols.** Cohere (`/v2/chat`), Google Vertex AI (Gemini's
+  body with an OAuth bearer token and the publisher path) and AWS Bedrock
+  (SigV4-signed `/model/{id}/invoke`) covering the Claude, Titan, Llama, Mistral
+  and Cohere families; tool calling and streaming on Claude only. Bedrock credentials have
+  their own settings block and are encrypted at rest; `REDMINE_SENSEI_AWS_*`
+  environment variables take precedence.
+- `docs/PROTOCOLS.md` documents the adapter contract and all six built-ins.
+
+### Verified
+- Full suite on Redmine 7.0.3 / Rails 8.1.4 under Ruby 3.3.8, 3.4.8 and 4.0.1:
+  532 runs, 1403 assertions, 0 failures, 0 errors, 0 skips.
+
+### Added
 
 - **Mode setting** (slice 1 of the AI-first work). `enabled` stays the on/off
   switch; a new `mode` setting beside it offers `default` (today's behaviour) and
@@ -183,6 +200,21 @@ move — nothing in the new surfaces writes to an issue. Release notes:
   editable.
 - **Inline completion on the wiki editor.** Emitted from the head hook scoped to
   `wiki#edit`, because this Redmine has no callable wiki form hook of its own.
+
+- **Native Claude and native Gemini.** The client now speaks three wire formats
+  through `RedmineSensei::Protocols`: OpenAI-compatible (unchanged), Anthropic
+  (`POST {base}/messages`, `x-api-key`, `anthropic-version`, hoisted `system`,
+  required `max_tokens`, `tool_use`/`tool_result` blocks) and Gemini
+  (`POST {base}/models/{model}:generateContent`, `x-goog-api-key`,
+  `systemInstruction`, `functionCall`/`functionResponse`,
+  `responseMimeType`). A new **Protocol** setting defaults to `auto` and detects
+  from the endpoint host; `max_output_tokens` was added because Anthropic requires
+  it. Tool calls are normalised to one shape, so the tool loop, skills, preview and
+  apply paths are unchanged. Anthropic has no embeddings endpoint, so retrieval and
+  semantic context report unavailable on that protocol instead of failing per
+  request. This closes a requirement gap: the earlier build spoke only the OpenAI
+  format, which silently narrowed "any provider" to "any provider with an
+  OpenAI-compatible endpoint".
 
 ### Changed
 
