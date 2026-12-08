@@ -312,7 +312,7 @@ them.
 From the Redmine root:
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 
 git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei
 
@@ -384,7 +384,7 @@ unaffected either way — it does not load `listen`.
 ### 6.1 Upgrade
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 # replace plugins/redmine_sensei with the new release (git pull, or unpack the archive)
 RAILS_ENV=production bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
 RAILS_ENV=production bin/bundle exec rake assets:precompile   # only when the release changes assets
@@ -1087,7 +1087,7 @@ task).
 A typical cron entry:
 
 ```cron
-30 2 * * * cd /var/www/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage
+30 2 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage   # your Redmine home directory (or $REDMINE_HOME)
 ```
 
 There is no in-process timer. If the cron entry is missing, nothing is swept — that
@@ -1739,7 +1739,7 @@ A restored instance keeps working with the same key material only if the Rails
 Run it nightly:
 
 ```cron
-15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune
+15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune   # your Redmine home directory (or $REDMINE_HOME)
 ```
 
 or press **Prune now** on the rules screen. `last_pruned_at` records the last run.

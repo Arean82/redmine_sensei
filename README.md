@@ -252,7 +252,7 @@ them.
 Requires Redmine 6.0 or newer. From the Redmine root:
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 
 git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei
 
@@ -555,8 +555,8 @@ refused with JSON, never a login redirect.
 Cron examples:
 
 ```cron
-30 6 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage
-15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune
+30 6 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage   # your Redmine home directory (or $REDMINE_HOME)
+15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune   # your Redmine home directory (or $REDMINE_HOME)
 ```
 
 Install, upgrade, uninstall, backup, monitoring and a troubleshooting table:
@@ -662,7 +662,7 @@ role superuser rights, or build the test database from a copy of the schema
 without those five lines:
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 python3 - <<'PY'
 src, out = 'db/schema.rb', '/tmp/sensei_schema.rb'
 lines = open(src, encoding='utf-8').read().split('\n')

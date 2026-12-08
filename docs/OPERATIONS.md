@@ -6,9 +6,10 @@ CI runs Redmine 6.1 and 7.0 with the Ruby versions those releases allow: 3.3 and
 3.4, plus 4.0 on 7.0. Ruby 3.2 is end-of-life (2026-04-01) and is not tested.
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 git clone https://github.com/Arean82/redmine_sensei.git plugins/redmine_sensei   # or copy the directory
 ```
+
 
 Restart the application and the job worker. The plugin adds no gem dependencies,
 so `bundle install` only matters if the host bundle was never installed.
@@ -80,7 +81,7 @@ issues in its project that have not been updated for `stale_days`, skipping any
 issue the rule touched in the last `cooldown_days`. Schedule the sweep from cron:
 
 ```cron
-30 6 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage
+30 6 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:triage   # your Redmine home directory (or $REDMINE_HOME)
 ```
 
 `LIMIT` caps analyses per sweep; without it, `scheduled_batch_limit` (default 50)
@@ -106,7 +107,7 @@ the retention setting, with their audit rows. Applied proposals are never
 deleted. Schedule it daily:
 
 ```cron
-15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune
+15 3 * * * cd /path/to/redmine && RAILS_ENV=production bin/bundle exec rake redmine_sensei:prune   # your Redmine home directory (or $REDMINE_HOME)
 ```
 
 ## Monitoring
@@ -211,7 +212,7 @@ still has to cover.
 ## Upgrade
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 git -C plugins/redmine_sensei pull
 RAILS_ENV=production bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei
 ```
@@ -222,7 +223,7 @@ values.
 ## Uninstall
 
 ```sh
-cd /path/to/redmine
+cd /path/to/redmine   # your Redmine home directory (or cd $REDMINE_HOME)
 RAILS_ENV=production bin/bundle exec rake redmine:plugins:migrate NAME=redmine_sensei VERSION=0
 rm -rf plugins/redmine_sensei
 ```
