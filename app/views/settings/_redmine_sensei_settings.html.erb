@@ -313,7 +313,7 @@
         <%= check_box_tag 'settings[mcp_enabled]', '1', settings['mcp_enabled'].to_s == '1' %>
         <em class="info"><%= l(:label_sensei_mcp_enabled_info) %></em>
       </p>
-
+      <hr />
       <%# Client side: Sensei consuming another MCP server's tools. Its own switch,
           because exposing an endpoint and calling someone else's are separate
           decisions. %>
