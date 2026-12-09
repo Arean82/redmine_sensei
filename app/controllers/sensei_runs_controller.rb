@@ -4,6 +4,8 @@
 # it, a failing provider is only visible in the log, which is the wrong place to
 # look when a rule is not producing proposals.
 class SenseiRunsController < ApplicationController
+  accept_api_auth :index
+
   layout 'admin'
 
   # The view renders field labels, which live in the proposals helper.
@@ -29,5 +31,28 @@ class SenseiRunsController < ApplicationController
     # Assistant usage for today, per person: chat spend follows people, so it does
     # not belong in the per-rule budget.
     @usage = SenseiUsage.where(:day => Date.current).includes(:user).order(:user_id).to_a
+
+    respond_to do |format|
+      format.html
+      format.json { render :json => @runs.map { |run| run_json(run) } }
+    end
+  end
+
+  private
+
+  def run_json(run)
+    {
+      :id => run.id,
+      :rule_id => run.rule_id,
+      :rule => run.rule&.name,
+      :issue_id => run.issue_id,
+      :status => run.status,
+      :model => run.model,
+      :prompt_tokens => run.prompt_tokens,
+      :completion_tokens => run.completion_tokens,
+      :latency_ms => run.latency_ms,
+      :error_message => run.error_message,
+      :created_at => run.created_at
+    }
   end
 end

@@ -4,6 +4,8 @@
 # settings form itself: Redmine saves plugin settings by replacing the whole hash,
 # so retention has to be an explicit, separate action.
 class SenseiMaintenanceController < ApplicationController
+  accept_api_auth :prune, :triage
+
   before_action :require_admin
 
   def prune
@@ -14,22 +16,42 @@ class SenseiMaintenanceController < ApplicationController
                        :runs => result.runs,
                        :proposals => result.proposals,
                        :audit_entries => result.audit_entries)
-    redirect_to plugin_settings_path('redmine_sensei')
+    respond_to do |format|
+      format.html { redirect_to plugin_settings_path('redmine_sensei') }
+      format.json do
+        render :json => {
+          :runs => result.runs,
+          :proposals => result.proposals,
+          :audit_entries => result.audit_entries,
+          :last_pruned_at => Setting['plugin_redmine_sensei'].to_h['last_pruned_at']
+        }
+      end
+    end
   end
 
   # Queues the same sweep cron runs: one job for every scheduled rule.
   def triage
     unless RedmineSensei.enabled?
       flash[:warning] = l(:warning_sensei_disabled)
-      return redirect_to plugin_settings_path('redmine_sensei')
+      return respond_disabled
     end
 
     RedmineSensei::ScheduledSweepJob.perform_later
     flash[:notice] = l(:notice_sensei_sweep_queued)
-    redirect_to sensei_rules_path
+    respond_to do |format|
+      format.html { redirect_to sensei_rules_path }
+      format.json { render :json => { :queued => true } }
+    end
   end
 
   private
+
+  def respond_disabled
+    respond_to do |format|
+      format.html { redirect_to plugin_settings_path('redmine_sensei') }
+      format.json { render :json => { :errors => [l(:warning_sensei_disabled)] }, :status => :unprocessable_entity }
+    end
+  end
 
   # Persisted in the settings hash rather than in the cache: "when did we last
   # prune" has to survive a restart to be useful.

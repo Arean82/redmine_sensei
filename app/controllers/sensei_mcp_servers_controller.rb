@@ -4,6 +4,8 @@
 # transport and credential, and its tools are exposed to the read-only tool loop
 # under that row's prefix.
 class SenseiMcpServersController < ApplicationController
+  accept_api_auth :index, :create, :update, :destroy
+
   layout 'admin'
 
   before_action :require_admin
@@ -14,6 +16,11 @@ class SenseiMcpServersController < ApplicationController
     @legacy_enabled = RedmineSensei.settings['mcp_client_enabled'].to_s == '1'
     @legacy_url = RedmineSensei.settings['mcp_client_url'].to_s
     @cached = @servers.index_with { |server| cached_tools(server) }
+
+    respond_to do |format|
+      format.html
+      format.json { render :json => @servers.map { |server| server_json(server) } }
+    end
   end
 
   def new
@@ -26,9 +33,15 @@ class SenseiMcpServersController < ApplicationController
     if @server.save
       RedmineSensei::McpClient.reset!(RedmineSensei::McpClient.from_row(@server))
       flash[:notice] = l(:notice_sensei_mcp_server_created)
-      redirect_to sensei_mcp_servers_path
+      respond_to do |format|
+        format.html { redirect_to sensei_mcp_servers_path }
+        format.json { render :json => server_json(@server), :status => :created }
+      end
     else
-      render :action => 'new'
+      respond_to do |format|
+        format.html { render :action => 'new' }
+        format.json { render :json => { :errors => @server.errors.full_messages }, :status => :unprocessable_entity }
+      end
     end
   end
 
@@ -40,16 +53,25 @@ class SenseiMcpServersController < ApplicationController
     if @server.save
       RedmineSensei::McpClient.reset!(RedmineSensei::McpClient.from_row(@server))
       flash[:notice] = l(:notice_sensei_mcp_server_updated)
-      redirect_to sensei_mcp_servers_path
+      respond_to do |format|
+        format.html { redirect_to sensei_mcp_servers_path }
+        format.json { render :json => server_json(@server) }
+      end
     else
-      render :action => 'edit'
+      respond_to do |format|
+        format.html { render :action => 'edit' }
+        format.json { render :json => { :errors => @server.errors.full_messages }, :status => :unprocessable_entity }
+      end
     end
   end
 
   def destroy
     @server.destroy
     flash[:notice] = l(:notice_sensei_mcp_server_deleted)
-    redirect_to sensei_mcp_servers_path
+    respond_to do |format|
+      format.html { redirect_to sensei_mcp_servers_path }
+      format.json { head :no_content }
+    end
   end
 
   # Discovery against the live server, so an administrator sees the tools it
@@ -67,6 +89,27 @@ class SenseiMcpServersController < ApplicationController
   end
 
   private
+
+  # The token is deliberately absent: it is a credential, not configuration a
+  # client needs to read back.
+  def server_json(server)
+    {
+      :id => server.id,
+      :name => server.name,
+      :url => server.url,
+      :transport => server.transport,
+      :command => server.command,
+      :arguments => server.arguments,
+      :prefix => server.prefix,
+      :cache_minutes => server.cache_minutes,
+      :timeout => server.timeout,
+      :read_only => server.read_only,
+      :enabled => server.enabled,
+      :instructions => server.instructions,
+      :created_at => server.created_at,
+      :updated_at => server.updated_at
+    }
+  end
 
   def find_server
     @server = SenseiMcpServer.find_by(:id => params[:id])

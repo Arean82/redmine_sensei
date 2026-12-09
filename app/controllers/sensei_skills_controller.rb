@@ -3,6 +3,8 @@
 # Admin surface for skills. Code-registered skills are listed read-only: they are
 # shipped by a plugin, so editing them here would be a lie that a reload erases.
 class SenseiSkillsController < ApplicationController
+  accept_api_auth :index, :create, :update, :destroy, :projects, :update_projects
+
   layout 'admin'
 
   before_action :require_admin
@@ -16,6 +18,11 @@ class SenseiSkillsController < ApplicationController
     @rules = SenseiRule.order(:name).to_a
     @per_project = SenseiSkillProject.all.group_by(&:skill_key)
                                      .transform_values { |rows| rows.map(&:project_id) }
+
+    respond_to do |format|
+      format.html
+      format.json { render :json => skill_index_json }
+    end
   end
 
   def new
@@ -26,9 +33,15 @@ class SenseiSkillsController < ApplicationController
     @skill = SenseiSkill.new(skill_params)
     if @skill.save
       flash[:notice] = l(:notice_sensei_skill_created)
-      redirect_to sensei_skills_path
+      respond_to do |format|
+        format.html { redirect_to sensei_skills_path }
+        format.json { render :json => skill_json(@skill), :status => :created }
+      end
     else
-      render :action => 'new'
+      respond_to do |format|
+        format.html { render :action => 'new' }
+        format.json { render :json => { :errors => @skill.errors.full_messages }, :status => :unprocessable_entity }
+      end
     end
   end
 
@@ -39,16 +52,25 @@ class SenseiSkillsController < ApplicationController
     @skill.attributes = skill_params
     if @skill.save
       flash[:notice] = l(:notice_sensei_skill_updated)
-      redirect_to sensei_skills_path
+      respond_to do |format|
+        format.html { redirect_to sensei_skills_path }
+        format.json { render :json => skill_json(@skill) }
+      end
     else
-      render :action => 'edit'
+      respond_to do |format|
+        format.html { render :action => 'edit' }
+        format.json { render :json => { :errors => @skill.errors.full_messages }, :status => :unprocessable_entity }
+      end
     end
   end
 
   def destroy
     @skill.destroy
     flash[:notice] = l(:notice_sensei_skill_deleted)
-    redirect_to sensei_skills_path
+    respond_to do |format|
+      format.html { redirect_to sensei_skills_path }
+      format.json { head :no_content }
+    end
   end
 
   # Which projects may use one skill. A skill is registered globally; this is the
@@ -60,6 +82,17 @@ class SenseiSkillsController < ApplicationController
     @skill = RedmineSensei.skill(params[:skill_key].to_s)
     @project_ids = SenseiSkillProject.project_ids_for(@skill.key)
     @projects = Project.active.has_module(:sensei).order(:name).to_a
+
+    respond_to do |format|
+      format.html
+      format.json do
+        render :json => {
+          :skill_key => @skill.key,
+          :project_ids => @project_ids,
+          :projects => @projects.map { |project| { :id => project.id, :name => project.name } }
+        }
+      end
+    end
   end
 
   def update_projects
@@ -68,7 +101,15 @@ class SenseiSkillsController < ApplicationController
     key = params[:skill_key].to_s
     SenseiSkillProject.replace_for!(key, params[:project_ids])
     flash[:notice] = l(:notice_sensei_skill_projects_updated)
-    redirect_to sensei_skills_path
+    respond_to do |format|
+      format.html { redirect_to sensei_skills_path }
+      format.json do
+        render :json => {
+          :skill_key => key,
+          :project_ids => SenseiSkillProject.project_ids_for(key)
+        }
+      end
+    end
   end
 
   # Test invoke: runs the skill once against an issue and shows the outcome. It
@@ -96,6 +137,31 @@ class SenseiSkillsController < ApplicationController
     @issue = issue
     @rule = rule
     render :action => 'invoke'
+  end
+
+  def skill_json(skill)
+    {
+      :id => skill.id,
+      :key => skill.key,
+      :label => skill.label,
+      :description => skill.description,
+      :kind => skill.kind,
+      :instruction => skill.instruction,
+      :read_only => skill.read_only,
+      :enabled => skill.enabled,
+      :created_at => skill.created_at,
+      :updated_at => skill.updated_at
+    }
+  end
+
+  def skill_index_json
+    {
+      :code_skills => @code_skills.map { |skill| { :key => skill.key, :label => skill.label, :kind => skill.kind } },
+      :database_skills => @database_skills.map { |skill| skill_json(skill) },
+      :known_tools => @known_tools,
+      :usage => @usage,
+      :per_project => @per_project
+    }
   end
 
   private

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class SenseiRulesController < ApplicationController
+  accept_api_auth :index, :create, :update, :destroy
+
   layout 'admin'
 
   before_action :require_admin
@@ -17,6 +19,11 @@ class SenseiRulesController < ApplicationController
     @last_runs = SenseiRun.where(:rule_id => @rules.map(&:id)).order(:id)
                           .each_with_object({}) { |run, memo| memo[run.rule_id] = run }
     @rejection_counts = SenseiProposal.rejection_reason_counts
+
+    respond_to do |format|
+      format.html
+      format.json { render :json => @rules.map { |rule| rule_json(rule) } }
+    end
   end
 
   def new
@@ -32,9 +39,15 @@ class SenseiRulesController < ApplicationController
     @rule.attributes = rule_params.to_h
     if @rule.save
       flash[:notice] = l(:notice_sensei_rule_created)
-      redirect_to sensei_rules_path
+      respond_to do |format|
+        format.html { redirect_to sensei_rules_path }
+        format.json { render :json => rule_json(@rule), :status => :created }
+      end
     else
-      render :action => 'new'
+      respond_to do |format|
+        format.html { render :action => 'new' }
+        format.json { render :json => { :errors => @rule.errors.full_messages }, :status => :unprocessable_entity }
+      end
     end
   end
 
@@ -45,16 +58,41 @@ class SenseiRulesController < ApplicationController
     @rule.attributes = rule_params.to_h
     if @rule.save
       flash[:notice] = l(:notice_sensei_rule_updated)
-      redirect_to sensei_rules_path
+      respond_to do |format|
+        format.html { redirect_to sensei_rules_path }
+        format.json { render :json => rule_json(@rule) }
+      end
     else
-      render :action => 'edit'
+      respond_to do |format|
+        format.html { render :action => 'edit' }
+        format.json { render :json => { :errors => @rule.errors.full_messages }, :status => :unprocessable_entity }
+      end
     end
   end
 
   def destroy
     @rule.destroy
     flash[:notice] = l(:notice_sensei_rule_deleted)
-    redirect_to sensei_rules_path
+    respond_to do |format|
+      format.html { redirect_to sensei_rules_path }
+      format.json { head :no_content }
+    end
+  end
+
+  def rule_json(rule)
+    {
+      :id => rule.id,
+      :name => rule.name,
+      :project_id => rule.project_id,
+      :trigger_event => rule.trigger_event,
+      :instruction => rule.instruction,
+      :allowed_fields => rule.allowed_fields,
+      :enabled => rule.enabled,
+      :auto_apply => rule.auto_apply,
+      :author_id => rule.author_id,
+      :created_at => rule.created_at,
+      :updated_at => rule.updated_at
+    }
   end
 
   private
