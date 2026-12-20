@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require 'securerandom'
+
 module RedmineSensei
-  VERSION = '1.6.0'
+  VERSION = '1.6.1'
 
   # Rails' thread-local store is per-thread and reset per test, unlike a class
   # variable, so a failed run can never leave the suppression flag stuck on for
@@ -59,7 +61,9 @@ module RedmineSensei
     'daily_token_limit' => '0',
     'scheduled_batch_limit' => '50',
     'mcp_enabled' => '0',
+    'mcp_chat_enabled' => '0',
     'mcp_instructions' => '',
+    'mcp_server_token' => '',
     'multi_agent' => '0',
     'vector_store' => 'internal',
     'qdrant_url' => '',
@@ -377,6 +381,31 @@ module RedmineSensei
 
     def mcp_enabled?(source = settings)
       source['mcp_enabled'].to_s == '1'
+    end
+
+    def mcp_chat_enabled?(source = settings)
+      source['mcp_chat_enabled'].to_s == '1'
+    end
+
+    # A token the administrator generates on the MCP tab so another plugin can call
+    # this endpoint without using a user's Redmine API key. Empty until generated.
+    def generate_mcp_server_token
+      SecureRandom.hex(24)
+    end
+
+    def mcp_server_token(source = settings)
+      decrypt_api_key(source['mcp_server_token'].to_s.strip)
+    end
+
+    def mcp_server_token?(raw, source = settings)
+      expected = mcp_server_token(source)
+      given = raw.to_s.strip
+      return false if expected.empty? || given.empty?
+      return false unless expected.bytesize == given.bytesize
+
+      result = 0
+      expected.bytes.each_with_index { |byte, index| result |= byte ^ given.getbyte(index) }
+      result.zero?
     end
 
     def daily_call_limit(source = settings)

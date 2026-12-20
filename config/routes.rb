@@ -54,5 +54,8 @@ post 'sensei_mcp', :to => 'sensei_mcp#handle', :as => 'sensei_mcp'
 post 'sensei_mcp/register', :to => 'sensei_mcp#register', :as => 'sensei_mcp_register'
 post 'sensei_mcp/token', :to => 'sensei_mcp#token', :as => 'sensei_mcp_token'
 
+post 'sensei_mcp_settings/token', :to => 'sensei_mcp_settings#token', :as => 'sensei_mcp_settings_token'
+get 'sensei_mcp_settings/export', :to => 'sensei_mcp_settings#export', :as => 'sensei_mcp_settings_export'
+
 post 'sensei_maintenance/prune', :to => 'sensei_maintenance#prune', :as => 'sensei_prune'
 post 'sensei_maintenance/triage', :to => 'sensei_maintenance#triage', :as => 'sensei_sweep'

@@ -17,7 +17,26 @@ in *Administration → Plugins* is always this one. A release bumps that constan
 adds a section here, and updates the version line in the README — in the same
 commit.
 
-## [Unreleased]
+## [1.6.1] - 2026-12-20
+
+### Added
+- **Auto-generated server-mode MCP settings and an XML download.** On the MCP
+  tab, **Auto-generate MCP settings** fills `mcp_server_token` and ticks
+  `mcp_enabled` and `mcp_chat_enabled`; Apply saves. The generated bearer token
+  is stored encrypted, accepted by `POST /sensei_mcp`, and scoped to `ai_chat`
+  only: the proposal tools and attachment resources refuse it, and `initialize`
+  no longer advertises `resources` to a server-token caller. The token field
+  is a password field, and the XML is sent with `Cache-Control: no-store`.
+  **Download settings as XML** sends `sensei_mcp_settings.xml` (endpoint,
+  switches, instructions, token, model and limits) so another plugin can be
+  configured from the file; the download is refused until a token has been
+  generated and saved.
+- **AI chat over MCP, behind its own switch.** The MCP endpoint gained a fifth
+  tool, `ai_chat`, which returns a plain completion (`{text, model}`). It is only
+  listed and callable while `mcp_chat_enabled` is on, requires
+  `use_sensei_chat`, counts against `user_daily_call_limit` like the Ask panel,
+  and uses the configured model and `max_output_tokens`. Provider errors come
+  back as a JSON-RPC error rather than an internal one.
 
 ### Changed
 - **The plugin settings page is split into six tabs** — General, Provider,

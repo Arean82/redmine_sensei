@@ -23,6 +23,18 @@ class SenseiAdminTest < ActionController::TestCase
     assert_includes @response.body, I18n.t(:label_sensei_models_empty)
   end
 
+  def test_mcp_tab_offers_the_auto_generate_and_xml_download_controls
+    enable_sensei
+    get :plugin, :params => { :id => 'redmine_sensei', :tab => 'mcp' }
+
+    assert_response :success
+    assert_includes @response.body, 'settings[mcp_server_token]'
+    assert_includes @response.body, 'sensei_mcp_generate'
+    assert_includes @response.body, '/sensei_mcp_settings/export'
+    assert_includes @response.body, 'sensei_mcp_endpoint_address'
+    assert_select 'input#settings_mcp_server_token[type=password]', 1
+  end
+
   def test_settings_page_is_split_into_tabs
     enable_sensei
     get :plugin, :params => { :id => 'redmine_sensei' }

@@ -328,10 +328,42 @@
       </p>
 
       <p>
+        <label for="settings_mcp_chat_enabled"><%= l(:label_sensei_mcp_chat_enabled) %></label>
+        <%= check_box_tag 'settings[mcp_chat_enabled]', '1', settings['mcp_chat_enabled'].to_s == '1' %>
+        <em class="info"><%= l(:label_sensei_mcp_chat_enabled_info) %></em>
+      </p>
+
+      <p>
         <label for="settings_mcp_instructions"><%= l(:label_sensei_mcp_instructions) %></label>
         <%= text_area_tag 'settings[mcp_instructions]', settings['mcp_instructions'],
                           :rows => 4, :cols => 70 %>
         <em class="info"><%= l(:label_sensei_mcp_instructions_info) %></em>
+      </p>
+
+      <p>
+        <label><%= l(:label_sensei_mcp_endpoint_address) %></label>
+        <%= text_field_tag 'sensei_mcp_endpoint_address', "#{request.base_url}#{sensei_mcp_path}",
+                           :readonly => true, :id => 'sensei_mcp_endpoint_address', :size => 60 %>
+        <em class="info"><%= l(:label_sensei_mcp_endpoint_address_info) %></em>
+      </p>
+
+      <p>
+        <label for="settings_mcp_server_token"><%= l(:label_sensei_mcp_access_token) %></label>
+        <%= password_field_tag 'settings[mcp_server_token]', RedmineSensei.mcp_server_token, :size => 60,
+                               :autocomplete => 'off', :id => 'settings_mcp_server_token' %>
+        <%= button_tag l(:button_sensei_mcp_generate), :type => 'button', :id => 'sensei_mcp_generate',
+                       :class => 'icon icon-reload',
+                       :data => { :url => sensei_mcp_settings_token_path,
+                                  :failed => l(:text_sensei_mcp_generate_failed),
+                                  :message => l(:text_sensei_mcp_generate_done) } %>
+        <span id="sensei_mcp_generate_status" class="sensei-mcp-token-status"></span>
+        <em class="info"><%= l(:label_sensei_mcp_access_token_info) %></em>
+      </p>
+
+      <p>
+        <%= link_to l(:button_sensei_mcp_export_xml), sensei_mcp_settings_export_path,
+                    :class => 'icon icon-download' %>
+        <em class="info"><%= l(:label_sensei_mcp_export_xml_info) %></em>
       </p>
       <hr />
       <%# Client side: Sensei consuming another MCP server's tools. Its own switch,

@@ -170,6 +170,19 @@ project permissions as the UI for every call. Approve and reject additionally
 require `review_sensei_proposals`, and the dry-run guard still applies because
 both paths go through the same services.
 
+The optional `ai_chat` tool is a second switch (`mcp_chat_enabled`, off by
+default) so publishing the proposal tools does not also publish raw model access.
+It requires `use_sensei_chat`, counts against `user_daily_call_limit`, and reads
+or writes no Redmine records.
+
+The generated MCP access token (`mcp_server_token`) names the administrator
+account but is narrower than a Redmine API key: it reaches only `ai_chat` and
+is refused for the proposal tools and attachment resources, so a plugin granted
+the token cannot approve or reject changes. It is stored encrypted and compared
+in constant time. The XML download writes that token in clear text on purpose —
+the file is a credential and must be treated as one; delete or regenerate the
+token if the file leaks.
+
 ## Denial of service and cost
 
 - One job per issue event, not per rule.

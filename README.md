@@ -5,13 +5,13 @@ issue, a deterministic policy filters them, a person approves, and the change is
 written through Redmine's own permission and workflow rules — with before/after
 values recorded so it can be reverted.
 
-![Version](https://img.shields.io/badge/version-1.6.0-blue)
+![Version](https://img.shields.io/badge/version-1.6.1-blue)
 ![Redmine](https://img.shields.io/badge/Redmine-6.0%2B-b32024)
 ![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-cc342d)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml)
 
-**Version 1.6.0** · Redmine 6.0+ · MIT
+**Version 1.6.1** · Redmine 6.0+ · MIT
 
 [Repository](https://github.com/Arean82/redmine_sensei) ·
 [Issues](https://github.com/Arean82/redmine_sensei/issues) ·
@@ -225,7 +225,7 @@ component, data-model and failure-mode reference:
 | Capability | Detail |
 | --- | --- |
 | REST API | Proposals: list, show, approve, reject, revert, bulk; analysis trigger; model list; retrieval search; Ask panel (AI-first only) |
-| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` and attachment `resources/list` / `resources/read` (off by default). Auth: Redmine API key, or an OAuth2 bearer token from `POST /sensei_mcp/token` after dynamic client registration at `POST /sensei_mcp/register`. `initialize` returns the live `instructions` from the settings |
+| MCP endpoint | JSON-RPC 2.0 with `list_proposals`, `get_proposal`, `approve_proposal`, `reject_proposal` and attachment `resources/list` / `resources/read` (off by default), plus `ai_chat` (plain completion) when `mcp_chat_enabled` is on. Auth: Redmine API key, a generated `mcp_server_token` bearer (auto-generated on the MCP tab), or an OAuth2 bearer token from `POST /sensei_mcp/token` after dynamic client registration at `POST /sensei_mcp/register`. `initialize` returns the live `instructions` from the settings; the saved server-mode settings can be downloaded as XML (`sensei_mcp_settings.xml`) for another plugin |
 | MCP client | Administration → **MCP servers**: any number of external servers, each streamable HTTP or stdio, with its own prefix, token, cache lifetime, timeout and instructions. A JSON list on the MCP tab adds more for installations without the admin page — the two are combined, never one replacing the other. Discovered tools are registered read-only as `<prefix><tool>` (off until a server is added) |
 | Context providers | Other plugins can append prompt context via `RedmineSensei.register_context_provider` |
 | Provider key | Database setting or `REDMINE_SENSEI_API_KEY`, the environment taking precedence |
@@ -278,7 +278,7 @@ RAILS_ENV=production bin/rails runner \
 Expected (for this release):
 
 ```
-1.6.0
+1.6.1
 ["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
 ```
 
@@ -339,6 +339,8 @@ a notice, not a lock.
 | Retention | 90 days | Used by `redmine_sensei:prune` and **Prune now** |
 | Scheduled batch limit | 50 | Analyses per scheduled sweep |
 | MCP endpoint | off | Enables `POST /sensei_mcp` |
+| MCP AI chat | off | Adds the `ai_chat` tool to `POST /sensei_mcp`; requires `use_sensei_chat` and counts against the per-user daily question limit |
+| MCP access token | — | Bearer token for other plugins to call `POST /sensei_mcp`; auto-generated on the MCP tab and included in the XML download |
 | Second-pass review | off | Extra call that drops changes the model no longer defends |
 | Fast model | — | Used only for classification rules (tracker, category, priority) |
 | Fallback model | — | Tried once on throttle, refusal or transport failure |

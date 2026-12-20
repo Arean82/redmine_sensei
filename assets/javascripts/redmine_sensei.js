@@ -235,12 +235,59 @@
     });
   }
 
+  // The Auto-generate button on the MCP tab: fetches a fresh token, fills the
+  // token field and ticks the two endpoint switches. It never saves by itself —
+  // the settings form's own Apply does, so the button changes no setting behind
+  // the form's back.
+  function initMcpGenerate() {
+    var button = document.getElementById('sensei_mcp_generate');
+    if (!button || !window.fetch) { return; }
+
+    var field = document.getElementById('settings_mcp_server_token');
+    var status = document.getElementById('sensei_mcp_generate_status');
+    var url = button.getAttribute('data-url');
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      window.fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'X-CSRF-Token': csrf ? csrf.content : '',
+          'Accept': 'application/json'
+        }
+      }).then(function (response) {
+        if (!response.ok) { throw new Error('generate failed'); }
+        return response.json();
+      }).then(function (data) {
+        if (field && data.token) { field.value = data.token; }
+        ['settings_mcp_enabled', 'settings_mcp_chat_enabled'].forEach(function (id) {
+          var box = document.getElementById(id);
+          if (box) { box.checked = true; }
+        });
+        if (status) {
+          status.textContent = button.getAttribute('data-message') || '';
+          status.classList.remove('sensei-mcp-token-failed');
+        }
+        button.disabled = false;
+      }).catch(function () {
+        if (status) {
+          status.textContent = button.getAttribute('data-failed') || '';
+          status.classList.add('sensei-mcp-token-failed');
+        }
+        button.disabled = false;
+      });
+    });
+  }
+
   ready(function () {
     initBulk();
     initAutoSubmit();
     initLongText();
     initModeRow();
     initProtocolFields();
+    initMcpGenerate();
     initChatStream();
   });
 })();

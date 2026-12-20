@@ -468,7 +468,17 @@ calls the same `Applier` and proposal model as the HTML controllers, and checks
 unless `mcp_enabled` is on, refuses anonymous callers, and answers with JSON even
 when unauthenticated so a client does not receive an HTML login page. Its
 internal method is named `dispatch_rpc` because `dispatch` is ActionController's
-own private entry point.
+own private entry point. The full set of rules for a plain-LLM endpoint:
+`ai_chat` is listed and callable only while `mcp_chat_enabled` is on, checks
+`use_sensei_chat`, counts the call in `SenseiUsage`, and maps `LlmClient` errors
+to a JSON-RPC error instead of an internal one.
+
+`SenseiMcpSettingsController` holds what cannot live in Redmine's settings form:
+`token` returns a fresh value for `settings[mcp_server_token]` without saving it,
+and `export` renders `RedmineSensei::McpSettingsXml` — the saved server-mode
+settings, token included, as a downloadable XML file. The token is accepted by
+`SenseiMcpController#bearer_token_user` on the same footing as an OAuth access
+token.
 
 ## Semantic context
 

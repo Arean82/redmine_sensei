@@ -1,6 +1,6 @@
 # Redmine Sensei — User Manual
 
-**Enterprise edition · Version 1.6.0 · Redmine 6.0 or later · MIT licence**
+**Enterprise edition · Version 1.6.1 · Redmine 6.0 or later · MIT licence**
 
 ---
 
@@ -9,7 +9,7 @@
 | | |
 | --- | --- |
 | **Document** | Redmine Sensei — User Manual |
-| **Applies to** | Redmine Sensei 1.6.0 (`RedmineSensei::VERSION`) |
+| **Applies to** | Redmine Sensei 1.6.1 (`RedmineSensei::VERSION`) |
 | **Platform** | Redmine 6.0 or later; verified on Redmine 7.0.3 / Rails 8.1.4 |
 | **Audience** | Redmine administrators, reviewers, project managers, integration developers |
 | **Classification** | Public — ships with the plugin |
@@ -347,13 +347,13 @@ RAILS_ENV=production bin/rails runner \
 Expected for this release:
 
 ```
-1.6.0
+1.6.1
 ["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
 ```
 
 Then confirm in the UI:
 
-1. **Administration → Plugins** lists *Redmine Sensei* with version 1.6.0.
+1. **Administration → Plugins** lists *Redmine Sensei* with version 1.6.1.
 2. **Administration → Redmine Sensei** (the rules screen) opens.
 3. **Administration → Sensei skills** lists the built-in skills.
 4. A project with the **Sensei** module enabled shows **Sensei proposals** in its
@@ -732,6 +732,8 @@ Three rules about the tabs, all deliberate:
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | MCP enabled | `mcp_enabled` | off | Turns on the JSON-RPC endpoint at `/sensei_mcp`. See [§34](#34-mcp-endpoint-sensei-as-a-server). |
+| Allow AI chat over MCP | `mcp_chat_enabled` | off | Adds the `ai_chat` tool to the MCP endpoint. It requires **Use Sensei chat**, counts against `user_daily_call_limit`, and uses the configured model and `max_output_tokens`. Off by default so publishing the proposal tools does not also publish raw model access. |
+| MCP access token | `mcp_server_token` | empty | Bearer token other plugins use to call `/sensei_mcp`, in place of a Redmine API key. Filled by **Auto-generate MCP settings**; stored encrypted. |
 | Use an external MCP server | `mcp_client_enabled` | off | Turns the client half on. Servers come from the **MCP servers** page and, optionally, from the JSON list below; both lists are additive. With this off nothing is consumed, whatever is configured. See [§35](#35-mcp-servers-sensei-as-a-client). |
 | Additional MCP servers (JSON) | `mcp_client_servers` | `[]` | An optional JSON array for installations that cannot use the admin page. Each entry takes `url` (or `transport: "stdio"` with `command` and `arguments`), `token`, `prefix`, `instructions` and `enabled`. Entries are validated individually: one bad entry is logged and skipped, and the rest still load. Tokens here are encrypted on save, one per entry. |
 | MCP client URL / token / timeout / prefix / cache minutes / read-only | `mcp_client_url`, `mcp_client_token`, `mcp_client_timeout`, `mcp_client_prefix`, `mcp_client_cache_minutes`, `mcp_client_read_only` | empty / empty / `5` / `mcp__` / `10` / on | Legacy client settings: endpoint, encrypted bearer token, seconds per request, name prefix for discovered tools, tool-list cache, and the read-only guard. |
@@ -1546,6 +1548,24 @@ When **MCP enabled** is on, `POST /sensei_mcp` speaks JSON-RPC 2.0 with four too
 Redmine API keys and the same project permissions as the UI. Anonymous callers get a
 JSON error, not a login page. Turn it off when no MCP client needs it.
 
+A fifth tool, `ai_chat`, is offered only while **Allow AI chat over MCP**
+(`mcp_chat_enabled`) is on. It takes `prompt` (required) and `system` (optional),
+returns `{text, model}`, requires the `use_sensei_chat` permission, and counts
+against `user_daily_call_limit` exactly like a question in the Ask panel. It reads
+no project records and writes nothing.
+
+**Auto-generate and XML export.** On the MCP tab, **Auto-generate MCP settings**
+fills the access token field and ticks **MCP endpoint** and **Allow AI chat over
+MCP**; press **Apply** to save. The token is stored encrypted and accepted as
+`Authorization: Bearer …`, naming the same administrator account as an OAuth
+token, but it reaches only `ai_chat` — the proposal tools and attachment
+resources refuse it. **Download settings as XML** sends the saved server-mode
+settings (endpoint, switches, instructions, token, model and limits) as
+`sensei_mcp_settings.xml`, with the token in clear text so the file works as a
+credential when uploaded to another plugin — treat the file as a secret. The
+download is refused until a token has been generated and saved, and is sent
+with `Cache-Control: no-store`.
+
 ### 34.1 OAuth2 for the MCP endpoint
 
 Besides a Redmine API key, `POST /sensei_mcp` accepts an OAuth2 bearer token:
@@ -1568,6 +1588,7 @@ every call, so editing that text reaches the next client without a restart.
 | `get_proposal` | View Sensei proposals |
 | `approve_proposal` | Review Sensei proposals |
 | `reject_proposal` | Review Sensei proposals |
+| `ai_chat` (only with `mcp_chat_enabled`) | Use Sensei chat, and the per-user daily question limit |
 
 ⚠ The MCP endpoint is an approval surface. Treat an OAuth client secret like a
 reviewer's password: it can approve changes.

@@ -54,6 +54,27 @@ class SenseiMcpTest < Redmine::IntegrationTest
     JSON.parse(body['result']['content'].first['text'])
   end
 
+  def enable_chat(extra = {})
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_chat_enabled' => '1' }.merge(extra)
+    Setting.clear_cache
+  end
+
+  def chat_response
+    RedmineSensei::LlmClient::Response.new(:content => 'hi there', :model => 'm-1',
+                                           :prompt_tokens => 3, :completion_tokens => 4)
+  end
+
+  def stub_llm(response)
+    client = stub('llm_client')
+    if response.is_a?(Exception)
+      client.stubs(:chat).raises(response)
+    else
+      client.stubs(:chat).returns(response)
+    end
+    RedmineSensei::LlmClient.stubs(:new).returns(client)
+    client
+  end
+
   def test_initialize_reports_the_server
     body = rpc('initialize')
 
@@ -120,6 +141,100 @@ class SenseiMcpTest < Redmine::IntegrationTest
     assert_equal(-32602, call_tool('delete_everything')['error']['code'])
   end
 
+  def test_ai_chat_is_hidden_until_enabled
+    names = rpc('tools/list')['result']['tools'].map { |tool| tool['name'] }
+
+    refute_includes names, 'ai_chat'
+    body = call_tool('ai_chat', :prompt => 'hello')
+    assert_equal(-32000, body['error']['code'])
+    assert_includes body['error']['message'], 'disabled'
+  end
+
+  def test_ai_chat_is_listed_when_enabled
+    enable_chat
+    tool = rpc('tools/list')['result']['tools'].find { |entry| entry['name'] == 'ai_chat' }
+
+    assert tool, 'ai_chat must be advertised while enabled'
+    assert_equal ['prompt'], tool['inputSchema']['required']
+    assert_equal %w[prompt system], tool['inputSchema']['properties'].keys.sort
+  end
+
+  def test_ai_chat_returns_the_completion_and_records_usage
+    enable_chat
+    client = stub('llm_client')
+    client.expects(:chat).with([{ :role => 'user', :content => 'hello' }]).returns(chat_response)
+    RedmineSensei::LlmClient.stubs(:new).returns(client)
+
+    payload = tool_payload(call_tool('ai_chat', :prompt => 'hello'))
+
+    assert_equal 'hi there', payload['text']
+    assert_equal 'm-1', payload['model']
+    assert_equal 1, SenseiUsage.today(User.find(1)).calls
+  ensure
+    SenseiUsage.delete_all
+  end
+
+  def test_ai_chat_sends_the_system_message_when_given
+    enable_chat
+    client = stub('llm_client')
+    expected = [{ :role => 'system', :content => 'be brief' },
+                { :role => 'user', :content => 'hello' }]
+    client.expects(:chat).with(expected).returns(chat_response)
+    RedmineSensei::LlmClient.stubs(:new).returns(client)
+
+    tool_payload(call_tool('ai_chat', :prompt => 'hello', :system => 'be brief'))
+  end
+
+  def test_ai_chat_requires_the_chat_permission
+    enable_chat
+    RedmineSensei::LlmClient.expects(:new).never
+
+    body = rpc('tools/call', { :name => 'ai_chat', :arguments => { :prompt => 'hello' } }, 1,
+               :as => User.find(3))
+
+    assert_equal(-32000, body['error']['code'])
+    assert_includes body['error']['message'], 'use_sensei_chat'
+  end
+
+  def test_ai_chat_requires_a_prompt
+    enable_chat
+
+    assert_equal(-32602, call_tool('ai_chat', {})['error']['code'])
+  end
+
+  def test_ai_chat_counts_against_the_daily_question_limit
+    enable_chat('user_daily_call_limit' => '1')
+    SenseiUsage.record(User.find(1))
+    RedmineSensei::LlmClient.expects(:new).never
+
+    body = call_tool('ai_chat', :prompt => 'hello')
+
+    assert_equal(-32000, body['error']['code'])
+    assert_equal 'daily question limit reached', body['error']['message']
+  ensure
+    SenseiUsage.delete_all
+  end
+
+  def test_ai_chat_reports_a_provider_error_as_a_jsonrpc_error
+    enable_chat
+    stub_llm(RedmineSensei::LlmClient::ResponseError.new('provider returned HTTP 500'))
+
+    body = call_tool('ai_chat', :prompt => 'hello')
+
+    assert_equal(-32000, body['error']['code'])
+    assert_includes body['error']['message'], 'HTTP 500'
+    assert_response :success
+  end
+
+  def test_ai_chat_reports_missing_configuration
+    enable_chat
+
+    body = call_tool('ai_chat', :prompt => 'hello')
+
+    assert_equal(-32000, body['error']['code'])
+    assert_includes body['error']['message'], 'not configured'
+  end
+
   def test_unknown_method_is_reported
     assert_equal(-32601, rpc('nope')['error']['code'])
   end
@@ -139,6 +254,77 @@ class SenseiMcpTest < Redmine::IntegrationTest
     rpc('initialize')
 
     assert_response :service_unavailable
+  end
+
+  # The generated token is the credential the XML download carries; a plugin that
+  # only sends Authorization: Bearer must be authenticated by it.
+  def test_generated_server_token_authenticates_a_bearer_client
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_server_token' => 'tok-secret' }
+    Setting.clear_cache
+
+    body = bearer_rpc('tools/list', 'tok-secret')
+
+    assert_response :success
+    assert_equal [], body['result']['tools']
+  end
+
+  def test_server_token_lists_only_ai_chat_when_enabled
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_chat_enabled' => '1',
+                                         'mcp_server_token' => 'tok-secret' }
+    Setting.clear_cache
+
+    body = bearer_rpc('tools/list', 'tok-secret')
+
+    assert_response :success
+    assert_equal ['ai_chat'], body['result']['tools'].map { |tool| tool['name'] }
+  end
+
+  def test_server_token_cannot_call_a_proposal_tool
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_server_token' => 'tok-secret' }
+    Setting.clear_cache
+
+    body = bearer_rpc('tools/call', 'tok-secret', :name => 'approve_proposal',
+                       :arguments => { :id => @proposal.id })
+
+    assert_equal(-32000, body['error']['code'])
+    assert_includes body['error']['message'], 'not available with the server token'
+    assert_equal 'pending', @proposal.reload.status
+  end
+
+  def test_server_token_cannot_read_resources
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_server_token' => 'tok-secret' }
+    Setting.clear_cache
+
+    body = bearer_rpc('resources/list', 'tok-secret')
+
+    assert_equal(-32000, body['error']['code'])
+  end
+
+  def test_server_token_initialize_does_not_advertise_resources
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_server_token' => 'tok-secret' }
+    Setting.clear_cache
+
+    body = bearer_rpc('initialize', 'tok-secret')
+
+    assert body['result']['capabilities'].key?('tools')
+    refute body['result']['capabilities'].key?('resources')
+  end
+
+  def test_a_wrong_bearer_token_is_refused
+    Setting['plugin_redmine_sensei'] = { 'mcp_enabled' => '1', 'mcp_server_token' => 'tok-secret' }
+    Setting.clear_cache
+
+    bearer_rpc('tools/list', 'not-the-token')
+
+    assert_equal 401, @response.status
+  end
+
+  def bearer_rpc(method, token, params = {})
+    post '/sensei_mcp',
+         :params => { :jsonrpc => '2.0', :id => 1, :method => method, :params => params }.to_json,
+         :headers => { 'CONTENT_TYPE' => 'application/json',
+                       'Authorization' => "Bearer #{token}" }
+    @response.body.empty? ? {} : JSON.parse(@response.body)
   end
 
   def test_call_without_a_key_is_refused

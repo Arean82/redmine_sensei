@@ -48,6 +48,19 @@ class SenseiApiKeyEncryptionTest < ActionController::TestCase
     refute_includes stored_key, 'sk-plain-123'
   end
 
+  def test_saving_the_page_encrypts_the_mcp_server_token
+    post :plugin, :params => { :id => 'redmine_sensei',
+                               :settings => { :mcp_server_token => 'tok-plain-123' } }
+
+    assert_response :redirect
+    stored = RedmineSensei.stored_settings['mcp_server_token'].to_s
+    assert RedmineSensei.encrypted_api_key?(stored)
+    refute_includes stored, 'tok-plain-123'
+    assert_equal 'tok-plain-123', RedmineSensei.mcp_server_token
+    assert RedmineSensei.mcp_server_token?('tok-plain-123')
+    refute RedmineSensei.mcp_server_token?('another-token')
+  end
+
   def test_every_reader_gets_the_plain_key_back
     save_key('sk-plain-123')
 

@@ -7,6 +7,8 @@ require 'json'
 # Deliberately small: four tools over the same services the UI uses, so an
 # assistant cannot do anything a reviewer could not do. Authentication is
 # Redmine's own API key and every tool checks the caller's project permission.
+# An optional fifth tool, ai_chat, returns a plain completion; it is absent
+# unless mcp_chat_enabled is on and it requires use_sensei_chat.
 class SenseiMcpController < ApplicationController
   PROTOCOL_VERSION = '2025-06-18'
   MAX_LISTED = 100
@@ -79,8 +81,10 @@ class SenseiMcpController < ApplicationController
   def dispatch_rpc(id, method, params)
     case method
     when 'initialize'
+      capabilities = { :tools => {} }
+      capabilities[:resources] = {} unless server_token_auth?
       result = { :protocolVersion => PROTOCOL_VERSION,
-                 :capabilities => { :tools => {}, :resources => {} },
+                 :capabilities => capabilities,
                  :serverInfo => { :name => 'redmine_sensei', :version => RedmineSensei::VERSION } }
       # Read on every call, so an administrator editing the text changes what
       # the next client is told without a restart.
@@ -94,16 +98,29 @@ class SenseiMcpController < ApplicationController
     when 'tools/call'
       call_tool(id, params['name'].to_s, params['arguments'] || {})
     when 'resources/list'
+      return server_token_denied(id) if server_token_auth?
+
       rpc_result(id, :resources => resources)
     when 'resources/read'
+      return server_token_denied(id) if server_token_auth?
+
       read_resource(id, params)
     else
       rpc_error(id, -32601, "Method not found: #{method}")
     end
   end
 
+  # The generated server token is for plugins that only need a completion. It
+  # must not reach the proposal workflow or the attachment resources, which are
+  # for a reviewer's own API key or OAuth token.
+  def server_token_denied(id)
+    rpc_error(id, -32000, 'not available with the server token')
+  end
+
   def tools
-    [
+    return (RedmineSensei.mcp_chat_enabled? ? [ai_chat_tool] : []) if server_token_auth?
+
+    list = [
       { :name => 'list_proposals',
         :description => 'List Sensei proposals the caller may see.',
         :inputSchema => { :type => 'object',
@@ -127,18 +144,62 @@ class SenseiMcpController < ApplicationController
                                            :note => { :type => 'string' } },
                           :required => ['id'] } }
     ]
+    list << ai_chat_tool if RedmineSensei.mcp_chat_enabled?
+    list
+  end
+
+  def ai_chat_tool
+    { :name => 'ai_chat',
+      :description => 'Ask the configured model for a plain completion. Counts against the per-user daily question limit.',
+      :inputSchema => { :type => 'object',
+                        :properties => { :prompt => { :type => 'string' },
+                                         :system => { :type => 'string' } },
+                        :required => ['prompt'] } }
   end
 
   def call_tool(id, name, arguments)
+    return server_token_denied(id) if server_token_auth? && name != 'ai_chat'
+
     case name
     when 'list_proposals' then tool_content(id, list_proposals(arguments))
     when 'get_proposal' then tool_content(id, get_proposal(arguments))
     when 'approve_proposal' then tool_content(id, approve_proposal(arguments))
     when 'reject_proposal' then tool_content(id, reject_proposal(arguments))
+    when 'ai_chat' then call_ai_chat(id, arguments)
     else rpc_error(id, -32602, "Unknown tool: #{name}")
     end
   rescue RedmineSensei::Applier::Error, ActiveRecord::RecordInvalid => e
     rpc_error(id, -32000, e.message)
+  rescue RedmineSensei::LlmClient::Error => e
+    rpc_error(id, -32000, e.message)
+  end
+
+  # A plain completion: no records are read and nothing is written. Off unless
+  # mcp_chat_enabled is on, requires the chat permission, and counts against the
+  # same per-user quota as the Ask panel.
+  def call_ai_chat(id, arguments)
+    arguments = {} unless arguments.is_a?(Hash)
+    return rpc_error(id, -32000, 'ai_chat is disabled in the plugin settings') unless RedmineSensei.mcp_chat_enabled?
+    unless User.current.allowed_to_globally?(:use_sensei_chat)
+      return rpc_error(id, -32000, 'permission denied: use_sensei_chat')
+    end
+
+    prompt = arguments['prompt'].to_s.strip
+    return rpc_error(id, -32602, 'prompt is required') if prompt.empty?
+    return rpc_error(id, -32000, 'daily question limit reached') if SenseiUsage.over_quota?(User.current)
+
+    response = RedmineSensei::LlmClient.new.chat(ai_chat_messages(prompt, arguments['system']))
+    SenseiUsage.record(User.current, :prompt_tokens => response.prompt_tokens,
+                                      :completion_tokens => response.completion_tokens)
+    tool_content(id, { 'text' => response.content.to_s, 'model' => response.model })
+  end
+
+  def ai_chat_messages(prompt, system)
+    messages = []
+    system_text = system.to_s.strip
+    messages << { :role => 'system', :content => system_text } unless system_text.empty?
+    messages << { :role => 'user', :content => prompt }
+    messages
   end
 
   def tool_content(id, payload)
@@ -306,31 +367,41 @@ class SenseiMcpController < ApplicationController
   # The login filter is skipped so that a missing key is answered with JSON
   # rather than a redirect to the HTML login page, but an anonymous caller is
   # still refused: every tool acts as a person.
-  # An OAuth access token is a peer of the API key: it names the same
-  # administrator account, so a client that only knows the token still acts as
-  # an administrator and every tool keeps checking project permissions.
+  # An OAuth access token or the generated server token is a peer of the API key:
+  # both name the same administrator account, so a client that only knows the
+  # token still acts as an administrator and every tool keeps checking project
+  # permissions. The server token is narrower: it only reaches ai_chat.
   def require_mcp_user
     return if User.current.logged?
-    return if oauth_token_user
+    return if bearer_token_user
 
     render :json => rpc_error(nil, -32000, 'authentication required'),
            :status => :unauthorized
   end
 
-  def oauth_token_user
+  def bearer_token_user
     header = request.headers['Authorization'].to_s
     prefix = 'Bearer '
     return nil unless header.start_with?(prefix)
 
     raw = header[prefix.length..].to_s.strip
-    token = SenseiMcpAccessToken.for(raw)
-    return nil if token.nil?
+    if RedmineSensei.mcp_server_token?(raw)
+      @server_token_auth = true
+    elsif SenseiMcpAccessToken.for(raw).present?
+      @server_token_auth = false
+    else
+      return nil
+    end
 
     user = User.active.where(:admin => true).order(:id).first
     return nil if user.nil?
 
     User.current = user
     user
+  end
+
+  def server_token_auth?
+    @server_token_auth == true
   end
 
   def require_mcp_enabled
