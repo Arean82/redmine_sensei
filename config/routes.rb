@@ -43,6 +43,10 @@ end
 resources :sensei_runs, :only => [:index]
 
 resources :sensei_mcp_servers, :except => [:show] do
+  collection do
+    post 'import', :action => :import, :as => :import
+    post 'bulk', :action => :bulk_create, :as => :bulk
+  end
   member do
     get 'test', :action => :test, :as => :test
   end

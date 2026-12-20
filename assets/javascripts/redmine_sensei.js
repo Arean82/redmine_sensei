@@ -281,6 +281,184 @@
     });
   }
 
+  // The Add MCP clients repeater: one row per client, as many as the admin
+  // adds, saved together in one request.
+  function initMcpBulk() {
+    var add = document.getElementById('sensei-mcp-bulk-add');
+    var save = document.getElementById('sensei-mcp-bulk-save');
+    var template = document.getElementById('sensei-mcp-bulk-template');
+    var rows = document.getElementById('sensei-mcp-bulk-rows');
+    var result = document.getElementById('sensei-mcp-bulk-result');
+    if (!add || !save || !template || !rows || !result || !window.fetch) { return; }
+
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+    var fields = ['name', 'url', 'token', 'prefix'];
+
+    function addRow() {
+      var clone = document.importNode(template.content, true).firstElementChild;
+      var remove = clone.querySelector('.sensei-mcp-bulk-remove');
+      remove.addEventListener('click', function () { clone.parentNode.removeChild(clone); });
+      rows.appendChild(clone);
+      var first = clone.querySelector('[data-field="name"]');
+      if (first) { first.focus(); }
+    }
+
+    function showErrors(errors) {
+      result.textContent = '';
+      (errors || []).forEach(function (message) {
+        var note = document.createElement('p');
+        note.className = 'flash error';
+        note.textContent = String(message);
+        result.appendChild(note);
+      });
+    }
+
+    add.addEventListener('click', addRow);
+
+    save.addEventListener('click', function () {
+      var list = Array.prototype.slice.call(rows.querySelectorAll('.sensei-mcp-bulk-row'));
+      var body = new URLSearchParams();
+      list.forEach(function (row, index) {
+        fields.forEach(function (field) {
+          var input = row.querySelector('[data-field="' + field + '"]');
+          body.append('servers[' + index + '][' + field + ']', input ? input.value : '');
+        });
+      });
+      body.append('authenticity_token', csrf ? csrf.content : '');
+
+      save.disabled = true;
+      window.fetch(save.getAttribute('data-url'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'X-CSRF-Token': csrf ? csrf.content : '',
+          'Accept': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+        },
+        body: body.toString()
+      }).then(function (response) { return response.json(); }).then(function (data) {
+        save.disabled = false;
+        if (data.ok) { window.location.reload(); return; }
+        showErrors(data.errors);
+      }).catch(function () {
+        save.disabled = false;
+        showErrors([save.getAttribute('data-failed') || '']);
+      });
+    });
+  }
+
+  // The import card on the MCP servers screen: posts the pasted document, shows
+  // what it says with the token masked, and only then creates the server row.
+  function initMcpImport() {
+    var preview = document.getElementById('sensei-mcp-import-preview');
+    var create = document.getElementById('sensei-mcp-import-create');
+    var file = document.getElementById('sensei-mcp-import-file');
+    var result = document.getElementById('sensei-mcp-import-result');
+    if (!preview || !create || !file || !result || !window.fetch || !window.FileReader) { return; }
+
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+
+    function readSelectedFile() {
+      return new Promise(function (resolve, reject) {
+        if (!file.files || file.files.length === 0) {
+          reject(new Error('no file selected'));
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result || '')); };
+        reader.onerror = function () { reject(new Error('could not read the file')); };
+        reader.readAsText(file.files[0]);
+      });
+    }
+
+    function post(commit) {
+      return readSelectedFile().then(function (text) {
+        var body = new URLSearchParams();
+        body.append('document', text);
+        body.append('commit', commit ? '1' : '0');
+        body.append('authenticity_token', csrf ? csrf.content : '');
+        return window.fetch(preview.getAttribute('data-url'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'X-CSRF-Token': csrf ? csrf.content : '',
+            'Accept': 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+          },
+          body: body.toString()
+        }).then(function (response) { return response.json(); });
+      });
+    }
+
+    file.addEventListener('change', function () {
+      create.disabled = true;
+      result.textContent = '';
+    });
+
+    function note(className, text) {
+      var element = document.createElement('p');
+      element.className = className;
+      element.textContent = text;
+      result.appendChild(element);
+    }
+
+    function renderErrors(errors) {
+      result.textContent = '';
+      (errors || []).forEach(function (message) { note('flash error', String(message)); });
+    }
+
+    function renderPreview(data) {
+      var shown = data.preview || {};
+      result.textContent = '';
+      var table = document.createElement('table');
+      table.className = 'list';
+      ['name', 'url', 'prefix', 'token', 'timeout'].forEach(function (key) {
+        var row = document.createElement('tr');
+        var head = document.createElement('th');
+        head.textContent = key;
+        var cell = document.createElement('td');
+        cell.textContent = shown[key] === undefined || shown[key] === null ? '' : String(shown[key]);
+        row.appendChild(head);
+        row.appendChild(cell);
+        table.appendChild(row);
+      });
+      result.appendChild(table);
+      (data.warnings || []).forEach(function (warning) { note('flash warning', String(warning)); });
+    }
+
+    function failureMessage(error) {
+      if (error && error.message === 'no file selected') {
+        return preview.getAttribute('data-no-file') || '';
+      }
+      return create.getAttribute('data-failed') || '';
+    }
+
+    preview.addEventListener('click', function () {
+      preview.disabled = true;
+      post(false).then(function (data) {
+        preview.disabled = false;
+        if (!data.ok) { create.disabled = true; renderErrors(data.errors); return; }
+        renderPreview(data);
+        create.disabled = false;
+      }).catch(function (error) {
+        preview.disabled = false;
+        create.disabled = true;
+        renderErrors([failureMessage(error)]);
+      });
+    });
+
+    create.addEventListener('click', function () {
+      create.disabled = true;
+      post(true).then(function (data) {
+        if (!data.ok) { renderErrors(data.errors); return; }
+        window.location.reload();
+      }).catch(function (error) {
+        renderErrors([failureMessage(error)]);
+        create.disabled = false;
+      });
+    });
+  }
+
   ready(function () {
     initBulk();
     initAutoSubmit();
@@ -288,6 +466,8 @@
     initModeRow();
     initProtocolFields();
     initMcpGenerate();
+    initMcpBulk();
+    initMcpImport();
     initChatStream();
   });
 })();

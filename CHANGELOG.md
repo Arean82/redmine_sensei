@@ -20,6 +20,23 @@ commit.
 ## [1.6.1] - 2026-12-20
 
 ### Added
+- **Add MCP clients repeater.** The **Administration → MCP servers** page gained
+  an **Add MCP clients** card: **Add MCP client** appends a row (name, URL, token,
+  prefix), as many as needed, and **Save MCP clients** creates them all in one
+  request (`POST /sensei_mcp_servers/bulk`). Name and prefix are derived from the
+  URL when empty, blank rows are skipped, and each row is validated on its own so
+  one bad row cannot block the valid ones. `SenseiMcpServer` now requires a unique
+  prefix — two servers sharing one would overwrite each other's tool names in the
+  registry — and a second XML import of the same document gets a numbered prefix.
+- **Import an MCP server from an XML file.** The **Administration → MCP
+  servers** page gained an **Import from an XML file** card. Selecting a file
+  another plugin exports (`<agile-mcp version="1">`, or any
+  `<…-mcp version="1">` with `<server><endpoint>` and `<auth><token>`) offers
+  **Preview** — the name, URL, prefix and a masked token, nothing stored — and
+  **Create server**, which saves a `SenseiMcpServer` row with the token encrypted.
+  The name comes from the root element, the prefix from its first part, and a
+  repeated import gets a numbered name and prefix. A DOCTYPE/ENTITY is refused and
+  the parse is strict without network access; an OAuth-only document is refused.
 - **Auto-generated server-mode MCP settings and an XML download.** On the MCP
   tab, **Auto-generate MCP settings** fills `mcp_server_token` and ticks
   `mcp_enabled` and `mcp_chat_enabled`; Apply saves. The generated bearer token

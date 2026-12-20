@@ -1620,6 +1620,15 @@ really serves — the honest answer, rather than what the configuration claims.
 Discovery happens on first use, never at boot, so a server that is down cannot stop
 Redmine from starting. A failure is logged and skipped.
 
+**Add MCP clients.** The **Add MCP clients** card on the same page is a repeater:
+**Add MCP client** appends a row with Name, Server URL, Access token and Tool
+prefix; add as many rows as needed and press **Save MCP clients** to create them
+in one request. Name and prefix are filled from the URL when left empty
+(`https://mcp.example.com/mcp` → `mcp` / `mcp__`), blank rows are skipped, and each
+row is validated on its own so one bad row cannot block the valid ones. Prefixes
+must be unique across servers: two servers sharing a prefix would register the
+same tool names and the second would overwrite the first.
+
 ### 35.0 Several servers, and the JSON alternative
 
 Any number of servers can be configured at once. The rows on this page and the
@@ -1642,7 +1651,7 @@ registered as `prefix + name`, which is what stops two servers from colliding.
 | `transport` | no | `http` (default) or `stdio` |
 | `command`, `arguments` | stdio only | The process to spawn; arguments may be an array or a space-separated string |
 | `token` | no | Bearer token, encrypted on save per entry |
-| `prefix` | no | Tool-name prefix; `mcp__` when omitted |
+| `prefix` | no | Tool-name prefix; `mcp__` when omitted. Must be unique across servers |
 | `instructions` | no | Prepended only when one of that server's tools is offered |
 | `enabled` | no | `false` or `"0"` skips the entry |
 
@@ -1660,9 +1669,25 @@ Three behaviours worth knowing:
 | Field | Rule |
 | --- | --- |
 | Name | Present, unique, letters/digits/hyphen/underscore only |
+| Prefix | Unique across servers; letters, digits, hyphen, underscore |
 | Transport `http` | A server URL is required |
 | Transport `stdio` | A command is required; arguments are optional, one per line |
 | URL | Required to be a URL for HTTP servers; nullable for stdio |
+
+### 35.1.1 Importing an XML document
+
+The **Import from an XML file** card on the same page accepts a document another
+plugin exports — the `<agile-mcp version="1">` file from Agile, or any
+`<…-mcp version="1">` document with a `<server><endpoint>` and an
+`<auth><token>` (or `<api-key>`). Choose the file, then **Preview** shows the
+name, URL, prefix and a masked token without storing anything; **Create server**
+saves the row. The name
+comes from the root element (`agile-mcp`), the prefix from its first part
+(`agile__`), and a second import of the same document gets a numbered name rather
+than being refused. A `<!DOCTYPE>` or `<!ENTITY>` is refused outright and the
+parse is strict with no network access, so a hostile document cannot read files
+or call out. An OAuth-only document is refused: a server row holds a bearer token,
+not a client secret.
 
 ### 35.2 Failure behaviour
 

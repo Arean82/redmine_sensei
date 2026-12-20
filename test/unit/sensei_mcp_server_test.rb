@@ -44,6 +44,23 @@ class SenseiMcpServerTest < ActiveSupport::TestCase
     refute build.valid?
   end
 
+  # Two servers sharing a prefix register the same tool names and the registry
+  # keeps the last one, so the first server's tools would vanish.
+  def test_the_prefix_is_unique
+    build.save!
+    duplicate = build(:name => 'second')
+
+    refute duplicate.valid?
+    assert duplicate.errors[:prefix].any?
+  end
+
+  def test_a_server_keeps_its_own_prefix
+    server = build
+    server.save!
+
+    assert server.reload.valid?
+  end
+
   def test_the_name_must_survive_being_part_of_a_tool_name
     refute build(:name => 'has space').valid?
     assert build(:name => 'has-dash_ok').valid?

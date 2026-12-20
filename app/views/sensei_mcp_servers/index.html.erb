@@ -1,8 +1,8 @@
-<h2><%= l(:label_sensei_mcp_servers) %></h2>
-
 <div class="contextual">
   <%= link_to l(:button_sensei_mcp_server_new), new_sensei_mcp_server_path, :class => 'icon icon-add' %>
 </div>
+
+<h2><%= l(:label_sensei_mcp_servers) %></h2>
 
 <% if @legacy_enabled && @servers.empty? %>
   <div class="flash warning">
@@ -56,3 +56,65 @@
     </tbody>
   </table>
 <% end %>
+
+<fieldset class="box" id="sensei-mcp-bulk">
+  <legend><%= l(:label_sensei_mcp_bulk_add) %></legend>
+  <p><%= l(:text_sensei_mcp_bulk_hint) %></p>
+  <table class="list sensei-mcp-bulk-table">
+    <thead>
+      <tr>
+        <th><%= l(:label_sensei_mcp_server_name) %></th>
+        <th><%= l(:label_sensei_mcp_server_url) %></th>
+        <th><%= l(:label_sensei_mcp_server_token) %></th>
+        <th><%= l(:label_sensei_mcp_server_prefix) %></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="sensei-mcp-bulk-rows"></tbody>
+  </table>
+  <p>
+    <%= button_tag l(:button_sensei_mcp_bulk_add), :type => 'button', :id => 'sensei-mcp-bulk-add',
+                   :class => 'small' %>
+    <%= button_tag l(:button_sensei_mcp_bulk_save), :type => 'button', :id => 'sensei-mcp-bulk-save',
+                   :class => 'small',
+                   :data => { :url => bulk_sensei_mcp_servers_path,
+                              :failed => l(:text_sensei_mcp_bulk_failed) } %>
+  </p>
+  <div id="sensei-mcp-bulk-result"></div>
+</fieldset>
+
+<template id="sensei-mcp-bulk-template">
+  <tr class="sensei-mcp-bulk-row">
+    <td><input type="text" data-field="name" size="14" /></td>
+    <td><input type="text" data-field="url" size="40" /></td>
+    <td><input type="password" data-field="token" size="24" autocomplete="off" /></td>
+    <td><input type="text" data-field="prefix" size="12" /></td>
+    <td>
+      <button type="button" class="small sensei-mcp-bulk-remove"
+              title="<%= l(:button_sensei_mcp_bulk_remove) %>">&times;</button>
+    </td>
+  </tr>
+</template>
+
+<fieldset class="box" id="sensei-mcp-import">
+  <legend><%= l(:label_sensei_mcp_import) %></legend>
+  <p><%= l(:text_sensei_mcp_import_hint) %></p>
+  <p>
+    <label for="sensei-mcp-import-file"><%= l(:label_sensei_mcp_import_file) %></label>
+    <%= file_field_tag 'document_file', :id => 'sensei-mcp-import-file',
+                       :accept => '.xml,application/xml,text/xml' %>
+    <em class="info"><%= l(:text_sensei_mcp_import_file_info) %></em>
+  </p>
+  <p>
+    <%= button_tag l(:button_sensei_mcp_import_preview), :type => 'button', :id => 'sensei-mcp-import-preview',
+                   :class => 'small',
+                   :data => { :url => import_sensei_mcp_servers_path,
+                              :failed => l(:text_sensei_mcp_import_failed),
+                              :no_file => l(:text_sensei_mcp_import_no_file) } %>
+    <%= button_tag l(:button_sensei_mcp_import_create), :type => 'button', :id => 'sensei-mcp-import-create',
+                   :class => 'small', :disabled => true,
+                   :data => { :url => import_sensei_mcp_servers_path,
+                              :failed => l(:text_sensei_mcp_import_failed) } %>
+  </p>
+  <div id="sensei-mcp-import-result"></div>
+</fieldset>

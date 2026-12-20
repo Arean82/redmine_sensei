@@ -175,6 +175,12 @@ default) so publishing the proposal tools does not also publish raw model access
 It requires `use_sensei_chat`, counts against `user_daily_call_limit`, and reads
 or writes no Redmine records.
 
+Importing an MCP settings document on **Administration → MCP servers** treats the
+XML as untrusted: `<!DOCTYPE>`/`<!ENTITY>` is refused and Nokogiri parses strict
+with network access off, so an entity cannot read local files or call out. The
+document's token is stored encrypted like any other server token and is shown
+only masked in the preview.
+
 The generated MCP access token (`mcp_server_token`) names the administrator
 account but is narrower than a Redmine API key: it reaches only `ai_chat` and
 is refused for the proposal tools and attachment resources, so a plugin granted

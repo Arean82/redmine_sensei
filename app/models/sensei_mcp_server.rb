@@ -13,6 +13,7 @@ class SenseiMcpServer < ActiveRecord::Base
   validate :url_required_for_http
   validate :command_required_for_stdio
   validate :name_must_use_safe_characters
+  validate :prefix_must_be_unique
 
   scope :enabled, -> { where(:enabled => true) }
   scope :ordered, -> { order(:name) }
@@ -57,6 +58,17 @@ class SenseiMcpServer < ActiveRecord::Base
     return if command.to_s.strip.present?
 
     errors.add(:command, :blank)
+  end
+
+  # Two servers sharing a prefix register the same tool names, and the registry
+  # keeps the last one, so the first server's tools would silently disappear.
+  def prefix_must_be_unique
+    value = prefix.to_s
+    return if value.empty?
+
+    scope = SenseiMcpServer.where(:prefix => value)
+    scope = scope.where.not(:id => id) if id
+    errors.add(:prefix, :taken) if scope.exists?
   end
 
   # The name becomes part of every tool name, so it must survive that use.

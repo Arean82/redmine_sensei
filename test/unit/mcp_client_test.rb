@@ -108,8 +108,8 @@ class SenseiMcpClientTest < ActiveSupport::TestCase
   end
 
   def test_servers_come_from_the_table
-    server(:name => 'alpha')
-    server(:name => 'beta')
+    server(:name => 'alpha', :prefix => 'alpha_')
+    server(:name => 'beta', :prefix => 'beta_')
 
     assert_equal %w[alpha beta], RedmineSensei::McpClient.servers.map(&:name)
   end
