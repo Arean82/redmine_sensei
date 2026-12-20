@@ -293,12 +293,26 @@
 
     var csrf = document.querySelector('meta[name="csrf-token"]');
     var fields = ['name', 'url', 'token', 'prefix'];
+    var empty = document.getElementById('sensei-mcp-bulk-empty');
+
+    function rowCount() {
+      return rows.querySelectorAll('.sensei-mcp-bulk-row').length;
+    }
+
+    function refresh() {
+      if (empty) { empty.style.display = rowCount() === 0 ? '' : 'none'; }
+      save.disabled = rowCount() === 0;
+    }
 
     function addRow() {
       var clone = document.importNode(template.content, true).firstElementChild;
       var remove = clone.querySelector('.sensei-mcp-bulk-remove');
-      remove.addEventListener('click', function () { clone.parentNode.removeChild(clone); });
+      remove.addEventListener('click', function () {
+        clone.parentNode.removeChild(clone);
+        refresh();
+      });
       rows.appendChild(clone);
+      refresh();
       var first = clone.querySelector('[data-field="name"]');
       if (first) { first.focus(); }
     }
@@ -314,6 +328,7 @@
     }
 
     add.addEventListener('click', addRow);
+    refresh();
 
     save.addEventListener('click', function () {
       var list = Array.prototype.slice.call(rows.querySelectorAll('.sensei-mcp-bulk-row'));

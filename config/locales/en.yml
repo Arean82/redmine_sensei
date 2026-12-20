@@ -105,6 +105,7 @@ en:
   notice_sensei_mcp_server_updated: "MCP server updated."
   notice_sensei_mcp_server_deleted: "MCP server deleted."
   label_sensei_mcp_bulk_add: "Add MCP clients"
+  label_sensei_mcp_bulk_none: "No MCP client added yet. Press Add MCP client to start."
   text_sensei_mcp_bulk_hint: "Add as many clients as you need, then save them together. Name and tool prefix are filled in from the URL when left empty."
   button_sensei_mcp_bulk_add: "Add MCP client"
   button_sensei_mcp_bulk_save: "Save MCP clients"

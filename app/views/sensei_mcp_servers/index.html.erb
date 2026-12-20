@@ -59,7 +59,7 @@
 
 <fieldset class="box" id="sensei-mcp-bulk">
   <legend><%= l(:label_sensei_mcp_bulk_add) %></legend>
-  <p><%= l(:text_sensei_mcp_bulk_hint) %></p>
+  <p class="sensei-mcp-bulk-hint"><%= l(:text_sensei_mcp_bulk_hint) %></p>
   <table class="list sensei-mcp-bulk-table">
     <thead>
       <tr>
@@ -70,28 +70,37 @@
         <th></th>
       </tr>
     </thead>
-    <tbody id="sensei-mcp-bulk-rows"></tbody>
+    <tbody id="sensei-mcp-bulk-rows">
+      <tr id="sensei-mcp-bulk-empty">
+        <td colspan="5" class="sensei-mcp-bulk-empty"><%= l(:label_sensei_mcp_bulk_none) %></td>
+      </tr>
+    </tbody>
   </table>
-  <p>
-    <%= button_tag l(:button_sensei_mcp_bulk_add), :type => 'button', :id => 'sensei-mcp-bulk-add',
-                   :class => 'small' %>
-    <%= button_tag l(:button_sensei_mcp_bulk_save), :type => 'button', :id => 'sensei-mcp-bulk-save',
-                   :class => 'small',
-                   :data => { :url => bulk_sensei_mcp_servers_path,
-                              :failed => l(:text_sensei_mcp_bulk_failed) } %>
+  <p class="sensei-mcp-bulk-actions">
+    <button type="button" id="sensei-mcp-bulk-add" class="sensei-action sensei-action--primary">
+      <%= sprite_icon('add', l(:button_sensei_mcp_bulk_add)) %>
+    </button>
+    <button type="button" id="sensei-mcp-bulk-save" class="sensei-action" disabled
+            data-url="<%= bulk_sensei_mcp_servers_path %>"
+            data-failed="<%= l(:text_sensei_mcp_bulk_failed) %>">
+      <%= sprite_icon('save', l(:button_sensei_mcp_bulk_save)) %>
+    </button>
   </p>
   <div id="sensei-mcp-bulk-result"></div>
 </fieldset>
 
 <template id="sensei-mcp-bulk-template">
   <tr class="sensei-mcp-bulk-row">
-    <td><input type="text" data-field="name" size="14" /></td>
-    <td><input type="text" data-field="url" size="40" /></td>
-    <td><input type="password" data-field="token" size="24" autocomplete="off" /></td>
-    <td><input type="text" data-field="prefix" size="12" /></td>
-    <td>
-      <button type="button" class="small sensei-mcp-bulk-remove"
-              title="<%= l(:button_sensei_mcp_bulk_remove) %>">&times;</button>
+    <td><input type="text" data-field="name" size="14" placeholder="<%= l(:label_sensei_mcp_server_name) %>" /></td>
+    <td><input type="text" data-field="url" size="40" placeholder="https://host/path/to/mcp" /></td>
+    <td><input type="password" data-field="token" size="24" autocomplete="off" placeholder="<%= l(:label_sensei_mcp_server_token) %>" /></td>
+    <td><input type="text" data-field="prefix" size="12" placeholder="auto" /></td>
+    <td class="sensei-mcp-bulk-cell-action">
+      <button type="button" class="sensei-icon-btn sensei-mcp-bulk-remove"
+              title="<%= l(:button_sensei_mcp_bulk_remove) %>"
+              aria-label="<%= l(:button_sensei_mcp_bulk_remove) %>">
+        <%= sprite_icon('close') %>
+      </button>
     </td>
   </tr>
 </template>

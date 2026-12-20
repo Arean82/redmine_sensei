@@ -33,7 +33,11 @@ class SenseiMcpServersControllerTest < ActionController::TestCase
     assert_select 'textarea#sensei-mcp-import-document', 0
     assert_select 'fieldset#sensei-mcp-bulk', 1
     assert_select 'button#sensei-mcp-bulk-add', 1
+    assert_select 'button#sensei-mcp-bulk-save[disabled]', 1
+    assert_select 'tr#sensei-mcp-bulk-empty', 1
     assert_select 'template#sensei-mcp-bulk-template', 1
+    assert_select 'button#sensei-mcp-bulk-add.sensei-action--primary', 1
+    assert_select 'button#sensei-mcp-bulk-save.sensei-action', 1
   end
 
   def test_create_stores_the_server_and_encrypts_the_token

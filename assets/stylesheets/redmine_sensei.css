@@ -165,3 +165,89 @@ table.sensei-decisions td { border: 0; padding: 0 .4em 0 0; white-space: nowrap;
 .sensei-prompt > summary { cursor: pointer; color: #169; }
 .sensei-prompt pre { max-height: 18em; overflow: auto; white-space: pre-wrap;
                      word-break: break-word; font-size: 90%; margin: .4em 0 0; }
+
+/* Add MCP clients repeater: modern action buttons and a compact row table so
+   the card reads as a form rather than a list of plain HTML controls. */
+#sensei-mcp-bulk .sensei-mcp-bulk-hint { margin: 0 0 .6em; color: #555; }
+
+#sensei-mcp-bulk .sensei-mcp-bulk-table { margin-bottom: .6em; }
+#sensei-mcp-bulk .sensei-mcp-bulk-table th { font-size: .9em; }
+#sensei-mcp-bulk .sensei-mcp-bulk-table td { vertical-align: middle; padding: 4px 6px; }
+#sensei-mcp-bulk .sensei-mcp-bulk-table input[type="text"],
+#sensei-mcp-bulk .sensei-mcp-bulk-table input[type="password"] {
+  inline-size: 100%;
+  block-size: 30px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid #d0d5dd;
+  background: #fff;
+}
+#sensei-mcp-bulk .sensei-mcp-bulk-table input:focus {
+  border-color: #5b8def;
+  box-shadow: 0 0 0 2px rgba(91, 141, 239, .18);
+  outline: none;
+}
+#sensei-mcp-bulk .sensei-mcp-bulk-empty {
+  color: #8a8f98;
+  font-style: italic;
+  text-align: center;
+  padding: 10px 6px;
+}
+#sensei-mcp-bulk .sensei-mcp-bulk-cell-action { inline-size: 36px; text-align: center; }
+
+#sensei-mcp-bulk .sensei-mcp-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: .2em 0 0;
+}
+
+/* Shared action button: icon + label, rounded, with a clear hover and a
+   disabled state instead of the bare system button. */
+.sensei-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid #d0d5dd;
+  background: #fff;
+  color: #1f2937;
+  font-weight: 600;
+  font-size: .92em;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+.sensei-action svg.icon-svg { stroke: currentColor; fill: none; }
+.sensei-action:hover:not(:disabled) { background: #f3f4f6; border-color: #b9c0cc; }
+.sensei-action:focus-visible { outline: 2px solid #5b8def; outline-offset: 2px; }
+.sensei-action:disabled { opacity: .5; cursor: not-allowed; }
+
+.sensei-action--primary {
+  background: #2f6fed;
+  border-color: #2f6fed;
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .08);
+}
+.sensei-action--primary:hover:not(:disabled) { background: #1f5bd6; border-color: #1f5bd6; }
+
+.sensei-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #d0d5dd;
+  background: #fff;
+  color: #6b7280;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.sensei-icon-btn svg.icon-svg { stroke: currentColor; fill: none; }
+.sensei-icon-btn:hover { background: #fde8e8; border-color: #f0b4b4; color: #b42318; }
+.sensei-icon-btn:focus-visible { outline: 2px solid #5b8def; outline-offset: 2px; }
