@@ -17,7 +17,7 @@ in *Administration → Plugins* is always this one. A release bumps that constan
 adds a section here, and updates the version line in the README — in the same
 commit.
 
-## [1.6.1] - 2026-12-20
+## [1.6.2] - 2026-12-20
 
 ### Added
 - **Add MCP clients repeater.** The **Administration → MCP servers** page gained

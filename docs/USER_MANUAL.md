@@ -1,6 +1,6 @@
 # Redmine Sensei — User Manual
 
-**Enterprise edition · Version 1.6.1 · Redmine 6.0 or later · MIT licence**
+**Enterprise edition · Version 1.6.2 · Redmine 6.0 or later · MIT licence**
 
 ---
 
@@ -9,7 +9,7 @@
 | | |
 | --- | --- |
 | **Document** | Redmine Sensei — User Manual |
-| **Applies to** | Redmine Sensei 1.6.1 (`RedmineSensei::VERSION`) |
+| **Applies to** | Redmine Sensei 1.6.2 (`RedmineSensei::VERSION`) |
 | **Platform** | Redmine 6.0 or later; verified on Redmine 7.0.3 / Rails 8.1.4 |
 | **Audience** | Redmine administrators, reviewers, project managers, integration developers |
 | **Classification** | Public — ships with the plugin |
@@ -347,13 +347,13 @@ RAILS_ENV=production bin/rails runner \
 Expected for this release:
 
 ```
-1.6.1
+1.6.2
 ["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
 ```
 
 Then confirm in the UI:
 
-1. **Administration → Plugins** lists *Redmine Sensei* with version 1.6.1.
+1. **Administration → Plugins** lists *Redmine Sensei* with version 1.6.2.
 2. **Administration → Redmine Sensei** (the rules screen) opens.
 3. **Administration → Sensei skills** lists the built-in skills.
 4. A project with the **Sensei** module enabled shows **Sensei proposals** in its

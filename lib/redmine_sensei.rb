@@ -3,7 +3,7 @@
 require 'securerandom'
 
 module RedmineSensei
-  VERSION = '1.6.1'
+  VERSION = '1.6.2'
 
   # Rails' thread-local store is per-thread and reset per test, unlike a class
   # variable, so a failed run can never leave the suppression flag stuck on for

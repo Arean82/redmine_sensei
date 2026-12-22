@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes land on the newest released version. The current release is
-`1.6.1`; older versions are not patched.
+`1.6.2`; older versions are not patched.
 
 ## Reporting a vulnerability
 

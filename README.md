@@ -5,13 +5,13 @@ issue, a deterministic policy filters them, a person approves, and the change is
 written through Redmine's own permission and workflow rules — with before/after
 values recorded so it can be reverted.
 
-![Version](https://img.shields.io/badge/version-1.6.1-blue)
+![Version](https://img.shields.io/badge/version-1.6.2-blue)
 ![Redmine](https://img.shields.io/badge/Redmine-6.0%2B-b32024)
 ![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-cc342d)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Arean82/redmine_sensei/actions/workflows/ci.yml)
 
-**Version 1.6.1** · Redmine 6.0+ · MIT
+**Version 1.6.2** · Redmine 6.0+ · MIT
 
 [Repository](https://github.com/Arean82/redmine_sensei) ·
 [Issues](https://github.com/Arean82/redmine_sensei/issues) ·
@@ -278,7 +278,7 @@ RAILS_ENV=production bin/rails runner \
 Expected (for this release):
 
 ```
-1.6.1
+1.6.2
 ["daily_call_limit", "daily_token_limit", "stale_days", "cooldown_days"]
 ```
 
